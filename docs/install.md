@@ -179,7 +179,9 @@ update the friends pack (needs a sign-in)**. In the Windows and Linux windows,
 sign-in dialog. From the Windows command line use `HelixBoot.exe --friends-pack`;
 it asks for the sign-in in the same dialog, not in the terminal.
 The sign-in is remembered and asked again if rejected. `HelixBoot.exe
---forget-sign-in` clears it; that option is command-line only, with no button.
+--forget-sign-in` clears it; on Linux, `--forget-sign-in` on `./install.sh`,
+`./refresh.sh` or `./HelixBoot.sh online-pack` does. That option is command-line
+only, with no button.
 The Linux installer now checks for a USB stick before downloading a pack, so
 nothing large is fetched with no stick to write it to. On Debian, tools in
 `sbin` folders are now found for a normal user.

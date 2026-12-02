@@ -26,6 +26,7 @@ Options:
   --from PACK        update from a pack made by "helix pack" instead of downloading
   --online-pack      get the latest public pack (reuse --from PACK if supplied)
   --friends-pack     get the friends pack (asks for a sign-in; reuse --from PACK if supplied)
+  --forget-sign-in   forget the saved friends pack sign-in (then stop, unless --friends-pack)
   --verify           re-hash every file on the stick after copying (slow)
   --prune-unknown    also remove tools on the stick that this PC has no copy of
                      (by default they stay: another PC may have put them there)
@@ -35,7 +36,7 @@ Options:
 EOF
 }
 
-dry_run=0 upgrade=0 skip_fetch=0 eject=0 target='' sync_args=() from='' online_pack=0 friends_pack=0
+dry_run=0 upgrade=0 skip_fetch=0 eject=0 target='' sync_args=() from='' online_pack=0 friends_pack=0 forget_sign_in=0
 while (($#)); do
   case $1 in
     --upgrade-ventoy) upgrade=1 ;;
@@ -43,6 +44,7 @@ while (($#)); do
     --from) from=${2:?--from needs a pack .zip}; shift ;;
     --online-pack) online_pack=1 ;;
     --friends-pack) friends_pack=1 ;;
+    --forget-sign-in) forget_sign_in=1 ;;
     --verify) sync_args+=(--verify) ;;
     --prune-unknown) sync_args+=(--prune-unknown) ;;
     --dry-run) dry_run=1; sync_args+=(--dry-run) ;;
@@ -62,6 +64,10 @@ done
 banner "refresh"
 [[ $EUID -ne 0 ]] || die "run this as your normal user"
 check_python
+if ((forget_sign_in)); then
+  "$HELIX" online-pack --forget-sign-in
+  ((friends_pack)) || exit 0
+fi
 [[ -n $from ]] || from=$(bundled_pack "$HERE")
 if [[ -n $from ]]; then
   [[ -f $from ]] || die "can't find the pack $from"

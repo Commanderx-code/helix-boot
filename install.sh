@@ -31,12 +31,13 @@ Options:
   --from PACK        use a pack made by "helix pack" instead of downloading
   --online-pack      get the latest public pack (reuse --from PACK if supplied)
   --friends-pack     get the friends pack (asks for a sign-in; reuse --from PACK if supplied)
+  --forget-sign-in   forget the saved friends pack sign-in (then stop, unless --friends-pack)
   --list             just list USB sticks and exit
   -h, --help         this help
 EOF
 }
 
-gpt=1 secure=1 reserve='' skip_fetch=0 dev='' list_only=0 from='' test=0 online_pack=0 friends_pack=0
+gpt=1 secure=1 reserve='' skip_fetch=0 dev='' list_only=0 from='' test=0 online_pack=0 friends_pack=0 forget_sign_in=0
 
 show_sticks() {
   local i p s m
@@ -55,6 +56,7 @@ while (($#)); do
     --from) from=${2:?--from needs a pack .zip}; shift ;;
     --online-pack) online_pack=1 ;;
     --friends-pack) friends_pack=1 ;;
+    --forget-sign-in) forget_sign_in=1 ;;
     --list) list_only=1 ;;
     -h|--help) usage; exit 0 ;;
     /dev/*) dev=$1 ;;
@@ -66,6 +68,10 @@ done
 ((online_pack && friends_pack)) && die "--online-pack and --friends-pack cannot be combined"
 ((list_only)) || banner "install"
 check_python
+if ((forget_sign_in)); then
+  "$HELIX" online-pack --forget-sign-in
+  ((friends_pack)) || exit 0
+fi
 [[ -n $from ]] || from=$(bundled_pack "$HERE")
 need lsblk util-linux
 need findmnt util-linux

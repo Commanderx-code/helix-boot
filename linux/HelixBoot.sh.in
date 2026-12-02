@@ -9,6 +9,7 @@
 #   ./HelixBoot.sh helix [...]      the helix engine: list, check, fetch, pack, ...
 #   ./HelixBoot.sh online-pack [--base ZIP]   download or incrementally update a public pack
 #   ./HelixBoot.sh friends-pack [--base ZIP]   download or update the friends pack (sign-in)
+#   ./HelixBoot.sh online-pack --forget-sign-in   forget the saved friends pack sign-in
 #   ./HelixBoot.sh self-update      get the latest release of this file, verified, in this one's place
 #   ./HelixBoot.sh --version
 #
@@ -94,7 +95,7 @@ get_pack() {
 
 case ${1:-} in
   --version | -V) echo "Helix Boot $VERSION (HelixBoot.sh)"; exit 0 ;;
-  -h | --help) sed -n '2,19s/^# \{0,1\}//p' "$self"; exit 0 ;;
+  -h | --help) sed -n '2,21s/^# \{0,1\}//p' "$self"; exit 0 ;;
   install | refresh) cmd=$1; shift; run "$cmd" "$@" ;;
   theme) shift; exec "$app/theme.sh" "$@" ;;
   check) shift; exec "$app/check.sh" "$@" ;;

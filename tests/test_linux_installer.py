@@ -107,6 +107,21 @@ class TestLinuxInstaller(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("--from " + str(self.folder / "Helix.zip"), r.stdout)
 
+    def test_forget_sign_in_is_in_the_help_and_works_on_its_own(self):
+        r = self.run_it("--help")
+        self.assertIn("online-pack --forget-sign-in", r.stdout)
+        for script in ("install", "refresh"):
+            r = self.run_it(script, "--help")
+            self.assertIn("--forget-sign-in", r.stdout)
+        self.run_it("--version")
+        app = next((self.home / "data/helix-boot/app").iterdir())
+        (app / "helix").write_text('#!/bin/sh\necho "ARGS:$*"\n')
+        for script in ("install", "refresh"):
+            r = self.run_it(script, "--forget-sign-in")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual([line for line in r.stdout.splitlines() if line.startswith("ARGS:")],
+                             ["ARGS:online-pack --forget-sign-in"], r.stdout)
+
     def test_menu_lists_friends_pack(self):
         r = self.run_it(stdin="q\n")
         self.assertIn("8)", r.stdout)
