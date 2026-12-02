@@ -132,20 +132,25 @@ class TestDebianPathAndEarlyChecks(unittest.TestCase):
     ROOT = fixtures.ROOT
 
     def path_after_sourcing(self, path):
-        r = subprocess.run(["env", "-i", f"PATH={path}", "bash", "-c", 'source scripts/common.sh; printf %s "$PATH"'],
-                           cwd=self.ROOT, capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        return r.stdout.split(":")
+        """PATH after sourcing common.sh, and what to show when a check fails. stdin is not
+        inherited: when it is a socket, bash takes itself for an ssh session and reads the
+        system bashrc, which can change PATH before common.sh runs."""
+        r = subprocess.run([shutil.which("bash") or "/bin/bash", "-c",
+                            f'source "{self.ROOT}/scripts/common.sh"; printf %s "$PATH"'],
+                           env={"PATH": path}, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        said = f"returncode={r.returncode}\nstdout={r.stdout!r}\nstderr={r.stderr!r}"
+        self.assertEqual(r.returncode, 0, said)
+        return r.stdout.split(":"), said
 
     def test_common_adds_sbin_to_path(self):
-        entries = self.path_after_sourcing("/usr/bin:/bin")
-        self.assertIn("/usr/sbin", entries)
-        self.assertIn("/sbin", entries)
-        self.assertEqual(entries[0], "/usr/bin")
+        entries, said = self.path_after_sourcing("/usr/bin:/bin")
+        self.assertIn("/usr/sbin", entries, said)
+        self.assertIn("/sbin", entries, said)
+        self.assertEqual(entries[0], "/usr/bin", said)
 
     def test_sbin_is_not_added_twice(self):
-        entries = self.path_after_sourcing("/usr/sbin:/usr/bin:/sbin:/bin")
-        self.assertEqual(entries, ["/usr/sbin", "/usr/bin", "/sbin", "/bin"])
+        entries, said = self.path_after_sourcing("/usr/sbin:/usr/bin:/sbin:/bin")
+        self.assertEqual(entries, ["/usr/sbin", "/usr/bin", "/sbin", "/bin"], said)
 
     def test_online_pack_checks_sticks_before_downloading(self):
         self.check_sticks_before_download("--online-pack")
