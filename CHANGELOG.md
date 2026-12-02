@@ -6,6 +6,8 @@ tagged releases also publish the Windows app.
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-02
+
 ### Added
 - Bring-your-own slots for UALinux Rescue Pack, EasyUEFI and Passware Kit Forensic.
 - The Files-page pack updater reuses unchanged files from an existing ZIP.
@@ -900,7 +902,8 @@ First release.
 - CI: unit tests, ShellCheck, a weekly live download-and-verify of every tool,
   and a Windows build that publishes releases.
 
-[Unreleased]: https://github.com/Commanderx-code/helix-boot/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/Commanderx-code/helix-boot/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/Commanderx-code/helix-boot/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/Commanderx-code/helix-boot/compare/v0.7.7...v0.8.0
 [0.7.7]: https://github.com/Commanderx-code/helix-boot/compare/v0.7.6...v0.7.7
 [0.7.6]: https://github.com/Commanderx-code/helix-boot/compare/v0.7.5...v0.7.6
