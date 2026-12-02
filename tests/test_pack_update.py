@@ -233,6 +233,47 @@ class PackUpdateTests(unittest.TestCase):
                 build(public, "bad")
             self.assertFalse((root / "bad.json").exists())
 
+    def test_a_pack_with_the_target_metadata_is_not_used_as_a_delta_start(self):
+        # A catalog listing an update from the target itself: apply would call the supplied pack
+        # current and hand it back unchecked. The full pack is downloaded instead.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            meta = b'{"public":true}'
+            data, catalog = self.full_catalog(root / "helix-boot-1.2.3-2026-12-02-public.zip", meta,
+                                              {"installer/ventoy.tar.gz": b"real"})
+            catalog["updates"] = [dict(base=catalog["target"], file="diff.zip", size=1, sha256="0" * 64)]
+            base = root / "Helix.zip"
+            make_zip(base, {META: meta, "installer/ventoy.tar.gz": b"something else entirely"})
+            downloads = []
+
+            def download(url, saved):
+                downloads.append(url)
+                saved.write_bytes(data)
+
+            prepare = UPDATER["prepare_public_pack"]
+            with patch.dict(prepare.__globals__, open_https=lambda url, auth=None: io.BytesIO(
+                    json.dumps(catalog).encode())), redirect_stdout(io.StringIO()):
+                result = prepare(root / "cache", base, download, "https://example.com/files/pack-updates/latest.json")
+            self.assertNotEqual(result, base)
+            self.assertEqual(downloads, ["https://example.com/files/helix-boot-1.2.3-2026-12-02-public.zip"])
+            self.assertEqual(result.read_bytes(), data)
+
+    def test_the_full_packs_bytes_alone_do_not_make_a_pack_current(self):
+        # The catalog's full pack and its target disagree: a ZIP with the full pack's bytes is
+        # still not the target, so it is not reused.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data, catalog = self.full_catalog(root / "helix-boot-1.2.3-2026-12-02-public.zip", b'{"public":true}')
+            catalog["target"] = sha256(b'{"public":true,"other":1}').hexdigest()
+            base = root / "Helix.zip"
+            base.write_bytes(data)
+            prepare = UPDATER["prepare_public_pack"]
+            with patch.dict(prepare.__globals__, open_https=lambda url, auth=None: io.BytesIO(
+                    json.dumps(catalog).encode())), redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(ValueError, "does not match the Files catalog target"):
+                    prepare(root / "cache", base, lambda url, saved: saved.write_bytes(data),
+                            "https://example.com/files/pack-updates/latest.json")
+
     def test_matching_metadata_but_tampered_zip_is_not_current(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

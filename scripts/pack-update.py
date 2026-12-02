@@ -385,11 +385,12 @@ def _prepare_pack(cache, base, download, channel, auth, source):
                 # Matching metadata is not enough to call a pack current: its installer/ files could differ.
                 # Only files in the cache keep a <zip>.verified, so nothing beside a supplied pack can vouch for it.
                 in_cache = path.parent == cache
-                if verified_current(path, full, remember=in_cache) or (
+                if (verified_current(path, full, remember=in_cache) and pack_id(path, channel) == target) or (
                         in_cache and built_current(path, target, channel)):
                     return path
                 found = pack_id(path)
-                if found in updates and start is None:
+                # A pack with the target's metadata is no starting point: apply would call it current unchecked.
+                if found in updates and found != target and start is None:
                     base, start = path, found
             except (OSError, ValueError, KeyError, TypeError, BadZipFile):
                 pass  # An older or incomplete ZIP may still be replaced by a verified download.
@@ -417,11 +418,12 @@ def _prepare_pack(cache, base, download, channel, auth, source):
                        catalog=catalog, fetch=fetch)
         item = updates[start]
         (cache / f"{item['sha256']}-{catalog_file(item)}").unlink(missing_ok=True)
-        if result == ready:
-            # apply checked every member against the delta and the metadata against the catalog target.
-            # It is not byte-identical to the full pack, so the sidecar names the target it was built for.
-            with ready.open("rb") as stream:
-                remember_digest(ready, file_digest(stream, "sha256").hexdigest(), target)
+        if result != ready:
+            raise UpdateError("the update did not build the pack the Files catalog names")
+        # apply checked every member against the delta and the metadata against the catalog target.
+        # It is not byte-identical to the full pack, so the sidecar names the target it was built for.
+        with ready.open("rb") as stream:
+            remember_digest(ready, file_digest(stream, "sha256").hexdigest(), target)
         return result
 
     if full is None:
