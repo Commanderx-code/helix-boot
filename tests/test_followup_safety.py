@@ -182,6 +182,50 @@ class TestDebianPathAndEarlyChecks(unittest.TestCase):
             self.assertIn("no USB sticks found", r.stdout + r.stderr)
             self.assertFalse(marker.exists(), "the pack was downloaded before the stick check")
 
+    def test_sticks_are_listed_again_after_the_download(self):
+        # The pick comes after a download that can take hours: a stick plugged in meanwhile is
+        # offered, and the list the USB check uses is the fresh one.
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            app = tmp / "app"
+            (app / "scripts").mkdir(parents=True)
+            shutil.copy2(self.ROOT / "install.sh", app / "install.sh")
+            shutil.copy2(self.ROOT / "scripts/common.sh", app / "scripts/common.sh")
+            pack = tmp / "pack.zip"
+            pack.write_bytes(b"")
+            stubs = tmp / "bin"
+            stubs.mkdir()
+
+            def stub(path, body):
+                path.write_text("#!/bin/sh\n" + body)
+                path.chmod(0o755)
+
+            def disks(*paths):
+                return json.dumps({"blockdevices": [
+                    {"path": p, "size": "29G", "model": "Stick", "tran": "usb", "rm": True, "type": "disk"}
+                    for p in paths]})
+
+            stub(app / "helix", f'case "$1" in online-pack) echo "{pack}" ;; ventoy-path) echo "{tmp}" ;; esac\n')
+            stub(stubs / "sudo", "exit 0\n")
+            stub(stubs / "parted", "exit 0\n")
+            stub(stubs / "findmnt", "echo '/dev/sda1 ext4 uuid'\n")
+            stub(stubs / "swapon", "exit 0\n")
+            count = tmp / "scans"
+            stub(stubs / "lsblk", f"""case "$*" in
+  *-J*) n=$(cat "{count}" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "{count}"
+        if [ "$n" = 1 ]; then echo '{disks("/dev/sdb")}'; else echo '{disks("/dev/sdb", "/dev/sdc")}'; fi ;;
+  *) echo "/dev/sda disk" ;;
+esac
+""")
+            env = {**os.environ, "PATH": f"{stubs}:{os.environ['PATH']}", "NO_COLOR": "1", "HOME": str(tmp)}
+            r = subprocess.run([str(app / "install.sh"), "--online-pack"], capture_output=True, text=True,
+                               env=env, input="9\n", timeout=60)
+            out = r.stdout + r.stderr
+            self.assertNotEqual(r.returncode, 0, out)
+            self.assertEqual(count.read_text().strip(), "2", out)
+            self.assertIn("/dev/sdc", out)
+            self.assertIn("not a choice: 9", out)
+
 
 class TestVmDiskState(unittest.TestCase):
     def test_transfer_disk_requires_positive_off_or_absent_state(self):

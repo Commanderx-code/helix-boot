@@ -112,7 +112,10 @@ fi
 if [[ -n $from ]]; then vdir=$("$HELIX" ventoy-path --from "$from"); else vdir=$("$HELIX" ventoy-path); fi
 
 # ── 2. Pick the stick ────────────────────────────────────────────────────
+# Listed again: the download can take hours, and sticks come and go meanwhile.
+mapfile -t sticks < <(usb_disks)
 if [[ -z $dev ]]; then
+  ((${#sticks[@]})) || die "no USB sticks found. Plug one in, or pass the device path."
   section "USB sticks"
   show_sticks
   read -rp "Which one? [1-${#sticks[@]}] " n
