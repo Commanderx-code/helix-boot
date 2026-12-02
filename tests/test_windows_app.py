@@ -336,6 +336,81 @@ class TestFlows(unittest.TestCase):
             self.assertEqual(app.cli(["--install", "2"]), 1)
         self.assertIn("--yes", out.getvalue())
 
+    def _choose(self, answers):
+        with mock.patch("tkinter.messagebox.askyesnocancel", side_effect=answers):
+            return app.choose_online_pack(None, None)
+
+    def test_friends_choice_calls_friends_channel(self):
+        channel, base = self._choose([True, False])
+        with mock.patch.object(app, "config", lambda: "cfg"), \
+                mock.patch.object(app.cr, "online_pack", return_value=Path("p.zip")) as op:
+            app.get_online_pack(base, channel, "ask")
+        op.assert_called_once_with("cfg", None, channel="friends", ask="ask")
+
+    def test_public_choice_unchanged(self):
+        channel, base = self._choose([False, False])
+        with mock.patch.object(app, "config", lambda: "cfg"), \
+                mock.patch.object(app.cr, "online_pack", return_value=Path("p.zip")) as op:
+            app.get_online_pack(base, channel, None)
+        self.assertEqual(op.call_args.kwargs["channel"], "public")
+
+    def test_choice_cancel_at_either_question(self):
+        self.assertIsNone(self._choose([None]))
+        self.assertIsNone(self._choose([True, None]))
+
+    def test_sign_in_dialogs_mask_the_password_and_cancel(self):
+        with mock.patch("tkinter.simpledialog.askstring", side_effect=["  ann ", "s3cret"]) as ask:
+            self.assertEqual(app.ask_sign_in(None), ("ann", "s3cret"))
+        self.assertNotIn("show", ask.call_args_list[0].kwargs)
+        self.assertEqual(ask.call_args_list[1].kwargs["show"], "•")
+        with mock.patch("tkinter.simpledialog.askstring", side_effect=[None]):
+            self.assertIsNone(app.ask_sign_in(None))
+        with mock.patch("tkinter.simpledialog.askstring", side_effect=["ann", None]):
+            self.assertIsNone(app.ask_sign_in(None))
+
+    def test_worker_sign_in_waits_for_the_main_thread(self):
+        import queue
+        import threading
+        q = queue.Queue()
+        got = []
+        t = threading.Thread(target=lambda: got.append(app.sign_in_from_worker(q)()))
+        t.start()
+        kind, reply = q.get(timeout=5)       # what the main thread's pump receives
+        self.assertEqual(kind, "signin")
+        reply.put(("ann", "pw"))
+        t.join(5)
+        self.assertEqual(got, [("ann", "pw")])
+
+    def _cli(self, argv, **patches):
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(out), mock.patch.object(app, "open_log", lambda p: None), \
+                mock.patch.object(sys, "__stdout__", out), mock.patch.object(app, "config", lambda: "cfg"):
+            return app.cli(argv), out.getvalue()
+
+    def test_cli_friends_pack_flag(self):
+        with mock.patch.object(app.cr, "online_pack", return_value=Path("p.zip")) as op:
+            code, out = self._cli(["--friends-pack"])
+        self.assertEqual(code, 0)
+        op.assert_called_once_with("cfg", None, channel="friends", ask=app.cr._terminal_sign_in)
+        self.assertIn("p.zip", out)
+
+    def test_cli_online_pack_stays_public(self):
+        with mock.patch.object(app.cr, "online_pack", return_value=Path("p.zip")) as op:
+            self._cli(["--online-pack"])
+        self.assertEqual(op.call_args.kwargs["channel"], "public")
+
+    def test_cli_flags_exclusive(self):
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            app.cli(["--online-pack", "--friends-pack"])
+
+    def test_cli_forget_sign_in(self):
+        with mock.patch.object(app.cr, "forget_friends_sign_in") as fg, \
+                mock.patch.object(app.cr, "online_pack") as op:
+            code, _ = self._cli(["--forget-sign-in"])
+        self.assertEqual(code, 0)
+        fg.assert_called_once_with()
+        op.assert_not_called()
+
     def test_cli_look_goes_to_the_engine(self):
         seen = {}
         out = io.StringIO()
