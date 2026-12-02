@@ -12,7 +12,7 @@ Current tools, verified downloads, a MediCat-style boot menu, and room for your 
 [![Release](https://img.shields.io/github/v/release/Commanderx-code/helix-boot?sort=semver)](https://github.com/Commanderx-code/helix-boot/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)
-![Platforms](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-lightgrey)
+![Platforms](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-lightgrey)
 
 [Quick start](#quick-start) ·
 [Installing](docs/install.md) ·
@@ -54,7 +54,6 @@ put it in a folder of its own, and run it. It asks before it erases anything.
 | Windows | `HelixBoot.exe` | Run it, pick the stick, **Install Helix Boot** |
 | Linux, in a window | `HelixBoot-linux-x86_64` | `chmod +x` it and run it |
 | Linux, in a terminal | `HelixBoot.sh` | `chmod +x HelixBoot.sh && ./HelixBoot.sh` |
-| Mac (updates a stick) | `HelixBoot-mac-arm64` or `-x86_64` | See [the Mac steps](docs/install.md) |
 
 Or from a clone, on Linux (Python 3.11.4 or newer and `sudo`; nothing to `pip install`):
 
@@ -73,9 +72,8 @@ one by one, and how to check a download.
 
 ## What's on the stick
 
-Nine categories of boot images, portable apps for any Windows PE, and tools for
-a Mac that still runs. The shipped list is free software and freeware; paid
-tools get slots you fill with your own copy.
+The stick has nine categories of boot images and portable apps for Windows PE.
+It comes with free software and freeware, with slots for your own licensed tools.
 
 <img src="docs/boot-menu-folder.jpg" alt="Inside a boot-menu category, with tool icons" width="820">
 
@@ -88,14 +86,14 @@ All of it is in [`docs/`](docs/README.md):
 
 | | |
 |---|---|
-| [Installing and updating](docs/install.md) | Linux, Windows and Mac; the app's window; checking a download |
+| [Installing and updating](docs/install.md) | Linux and Windows; the app's window; checking a download |
 | [What's on the stick](docs/tools.md) | Every tool, PortableApps.com, bringing your own, `local.toml` |
 | [Packs](docs/packs.md) | The whole stick in one offline zip; packs made to be shared |
 | [Lazarus PE](docs/lazarus-pe.md) | Your own Windows 11 PE and its launcher ([building it](pe/README.md)) |
 | [The boot menu's look](docs/look.md) | Themes, icons, your own background and splash |
 | [The engine](docs/engine.md) | Every command, verification, checking a stick, the safety rules |
 | [Roadmap](docs/roadmap.md) | What is planned and what has shipped |
-| [Testing on real hardware](docs/testing.md) | What has been tried on a real stick, Windows and Mac |
+| [Testing on real hardware](docs/testing.md) | What has been tried on a real stick, on Windows and Linux |
 | [Code signing and privacy](docs/code-signing.md) | How releases are made; what the app contacts |
 
 ## How it works

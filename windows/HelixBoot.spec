@@ -7,6 +7,7 @@ root = Path(SPECPATH).parent
 datas = [
     (str(root / "helix"), "."),
     (str(root / "tools.toml"), "."),
+    (str(root / "scripts" / "pack-update.py"), "scripts"),
     (str(root / "pe" / "launcher"), "pe/launcher"),
     (str(root / "pe" / "lazarus"), "pe/lazarus"),
     (str(root / "byo" / "README.md"), "byo"),
@@ -47,7 +48,7 @@ if sys.platform == "win32":
         "  ],\n"
         ")\n", encoding="utf-8")
 
-a = Analysis([str(root / "windows" / "helix_boot.py")], datas=datas)
+a = Analysis([str(root / "windows" / "helix_boot.py")], datas=datas, hiddenimports=["msvcrt"])
 pyz = PYZ(a.pure)
 exe = EXE(
     pyz, a.scripts, a.binaries, a.datas,

@@ -40,6 +40,8 @@ from pathlib import Path
 # helix is loaded from a data file, so PyInstaller can't see what it imports; name it here.
 # (tests/test_windows_app.py checks this list against helix.)
 import concurrent.futures  # noqa: F401
+import bisect  # noqa: F401
+import contextlib  # noqa: F401
 import ctypes  # noqa: F401
 import email.utils  # noqa: F401
 import fnmatch  # noqa: F401
@@ -903,6 +905,8 @@ def gui(selftest: bool = False) -> int:
     ttk.Radiobutton(src, text="Tools from a pack (offline):", variable=use_pack, value=True).pack(side="left")
     b_pack = ttk.Button(src, text="Choose…", padding=(10, 3))
     b_pack.pack(side="right")
+    b_online = ttk.Button(src, text="Get latest pack…", padding=(10, 3))
+    b_online.pack(side="right", padx=(4, 4))
     pack_label = ttk.Label(src, style="Muted.TLabel")
     pack_label.pack(side="left", padx=(6, 0))
 
@@ -1012,7 +1016,7 @@ def gui(selftest: bool = False) -> int:
 
     def set_busy(on):
         busy["on"] = on
-        for b in (b_refresh, b_eject, b_install, b_update, b_pack, b_look, b_tools, b_check, b_repair):
+        for b in (b_refresh, b_eject, b_install, b_update, b_pack, b_online, b_look, b_tools, b_check, b_repair):
             b.state(["disabled"] if on else ["!disabled"])
         drive.state(["disabled"] if on else ["!disabled", "readonly"])
 
@@ -1159,6 +1163,27 @@ def gui(selftest: bool = False) -> int:
         if not busy["on"]:
             work(lambda progress: self_update(progress), done=lambda text: text)
 
+    def do_online_pack():
+        base = pack_path.get() or None
+        if base is None:
+            choice = messagebox.askyesnocancel(
+                APP, "Reuse an existing HelixPack ZIP? Choose No to download the full public pack."
+            )
+            if choice is None:
+                return
+            if choice:
+                base = filedialog.askopenfilename(parent=root, title="Choose a starting HelixPack ZIP",
+                                                  filetypes=[("HelixPack ZIP", "*.zip")])
+                if not base:
+                    return
+
+        def get_pack(progress):
+            path = cr.online_pack(config(), base)
+            q.put(("pack", path))
+            return f"HelixPack is ready at {path}. Choose Install or Update stick to use it."
+
+        work(get_pack, done=lambda text: text)
+
     def offer_newer_app(found):
         b_newer.config(text=f"Update to v{found['latest']}")
         if not FROZEN or busy["on"] or found.get("declined") == found["latest"]:
@@ -1211,6 +1236,10 @@ def gui(selftest: bool = False) -> int:
                     show_news()
                 elif item[0] == "app":
                     offer_newer_app(item[1])
+                elif item[0] == "pack":
+                    pack_path.set(str(item[1]))
+                    use_pack.set(True)
+                    show_pack()
                 elif item[0] == "total":
                     copying.update(total=item[1], done=0)
                 elif item[0] == "bytes":
@@ -1269,6 +1298,7 @@ def gui(selftest: bool = False) -> int:
     b_install.config(command=do_install)
     b_update.config(command=do_update)
     b_pack.config(command=choose_pack)
+    b_online.config(command=do_online_pack)
     print(f"Your files (local.toml, byo/): {user_dir()}")
     print(f"Pack found beside the app: {found.name}\n" if found else "")
     root.after(50, refresh)
@@ -1671,6 +1701,7 @@ def cli(argv: list[str]) -> int:
     ap.add_argument("--update", type=int, metavar="DISK", help="refresh the stick on DISK in place")
     ap.add_argument("--sync-to", metavar="DIR", help="copy the cached tools into a folder (with --init for a new one)")
     ap.add_argument("--pack", metavar="ZIP", help="with --install / --update / --unpack-to: use this pack, offline")
+    ap.add_argument("--online-pack", action="store_true", help="get the public pack, reusing --pack ZIP when supplied")
     ap.add_argument("--unpack-to", metavar="DIR", help="fill a folder from --pack (with --init for a new one)")
     ap.add_argument("--init", action="store_true")
     ap.add_argument("--look", metavar="DRIVE", help="open the Look window for a stick (e.g. E:\\); with the "
@@ -1732,6 +1763,13 @@ def cli(argv: list[str]) -> int:
         if a.self_update:
             print(self_update())
             return 0
+        if a.online_pack:
+            if a.install is not None and not a.yes:
+                raise RescueError("--install erases the disk; add --yes to confirm")
+            a.pack = str(cr.online_pack(config(), a.pack))
+            if a.install is None and a.update is None and not a.unpack_to:
+                print(a.pack)
+                return 0
         if a.list:
             disks = all_disks() if a.all else usb_disks()
             print(json.dumps(disks, indent=2))

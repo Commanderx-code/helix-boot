@@ -124,7 +124,6 @@ ISO/OSimages/       your own installer ISOs (never touched; hidden while empty)
 Apps/               portable apps, the Helix Apps menu and LazarusStartup.cmd
 Apps/Lazarus/       the Lazarus launcher (Lazarus PE's start screen)
 HelixBoot/          HelixBoot.exe and HelixBoot.sh: update the stick or change its look from any PC
-Mac/                tools for a working Mac, as downloaded, with a README.txt
 PortableApps/       the PortableApps.com Platform's apps (Start.exe at the root)
 ventoy/ventoy.json  generated menu: tree view, friendly names, icons, tips
 ventoy/theme/       the look in use, built from .helix-boot (rebuilt on every refresh)

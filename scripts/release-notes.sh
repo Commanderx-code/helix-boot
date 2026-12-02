@@ -26,4 +26,4 @@ printf '%s\n' "$notes" | awk '
   function flush() { if (line != "") { print line; line = "" } }
   END { flush() }' |
   # … and a link to a file in the repo has to say where the repo is, at this version
-  sed -E "s#\\]\\((docs|scripts|theme|pe|mac|tests|windows|linux|byo)/#](https://github.com/${GITHUB_REPOSITORY:-Commanderx-code/helix-boot}/blob/v$version/\\1/#g"
+  sed -E "s#\\]\\((docs|scripts|theme|pe|tests|windows|linux|byo)/#](https://github.com/${GITHUB_REPOSITORY:-Commanderx-code/helix-boot}/blob/v$version/\\1/#g"

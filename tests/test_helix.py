@@ -1760,7 +1760,6 @@ class TestFetchAndSync(Base):
         self.assertIsNone(cr.disk_trouble(FileNotFoundError(2, "No such file", "x")))
         self.assertIsNone(cr.disk_trouble(cr.RescueError("x")))
         self.assertIn("chkdsk E: /f", cr.repair_hint(Path("E:\\"), "windows"))
-        self.assertIn('diskutil repairVolume "/Volumes/HelixBoot"', cr.repair_hint(Path("/Volumes/HelixBoot"), "mac"))
         self.assertIn("fsck -y /dev/", cr.repair_hint(self.stick, "linux"))
         bad = OSError(22, "The disk structure is corrupted and unreadable")
         bad.winerror = 1393
@@ -1958,58 +1957,83 @@ class TestPack(Base):
         self.assertNotIn("copied", out)
         self.assertNotIn("backed up", out)
 
-    def test_mac_tools_go_in_their_own_folder_as_downloaded(self):
+    def test_refresh_keeps_boot_images_supplied_only_by_a_private_pack(self):
         (self.repo / "byo").mkdir()
-        app_zip = zipped({"Thing.app/Contents/MacOS/Thing": b"mach-o"})
-        (self.repo / "byo/Thing.zip").write_bytes(app_zip)
-        (self.repo / "byo/Disk.dmg").write_bytes(b"koly disk image")
-        mac = ('[[tool]]\nname = "thing"\ntitle = "Thing"\ndescription = "Does a thing."\nkind = "app"\n'
-               'platform = "mac"\nmacos = "14.0"\nsource = "local"\nbyo = true\npath = "byo/Thing.zip"\n\n'
-               '[[tool]]\nname = "disk-tool"\ntitle = "Disk Tool"\nkind = "app"\nplatform = "mac"\n'
-               'source = "local"\nbyo = true\npath = "byo/Disk.dmg"\n')
-        (self.repo / "local.toml").write_text(mac)
+        (self.repo / "byo/WinRE.wim").write_bytes(b"private recovery image")
+        (self.repo / "local.toml").write_text(
+            '[[tool]]\nname = "winre"\ntitle = "Private WinRE"\nkind = "iso"\ncategory = "rescue"\n'
+            'source = "local"\nbyo = true\npath = "byo/WinRE.wim"\n')
         self.cfg = cr.Config(repo=self.repo)
         self.assertEqual(self.fetch()[0], 0)
-        rc, out = self.sync()
-        self.assertEqual(rc, 0, out)
-        self.assertEqual((self.stick / "Mac/thing/Thing.zip").read_bytes(), app_zip)        # not unpacked
-        self.assertEqual((self.stick / "Mac/disk-tool/Disk.dmg").read_bytes(), b"koly disk image")
-        self.assertFalse((self.stick / "Apps/thing").exists())
-        readme = (self.stick / "Mac/README.txt").read_text()
-        for text in ("Thing\n    thing/Thing.zip\n    Does a thing.\n    Needs macOS 14 or newer\n",
-                     "Disk Tool\n    disk-tool/Disk.dmg\n\n"):                       # (it doesn't say: no such line)
-            self.assertIn(text, readme)
-        for bad in ('macos = "new"', 'macos = 14'):                                        # a version, as text
-            (self.repo / "local.toml").write_text(mac.replace('macos = "14.0"', bad))
-            with self.assertRaisesRegex(cr.RescueError, "oldest macOS"):
-                cr.Config(repo=self.repo)
-        (self.repo / "local.toml").write_text(mac)
-        self.assertNotIn("Thing", (self.stick / "Apps/apps.txt").read_text())               # not for the PE launcher
-        self.assertTrue((self.stick / "Apps/sysinternals").is_dir())                         # Windows apps as before
-
         pack, _ = self.pack()
-        other = self.tmp / "stick2"
-        other.mkdir()
-        rc, out = self.unpack(pack, other)
+
+        # A PC with no source media of its own installs the pack, then refreshes with its own cache.
+        installer = self.tmp / "installer"
+        installer.mkdir()
+        (installer / "local.toml").write_text(f'[settings]\ncache_dir = "{self.tmp / "installer-cache"}"\n')
+        self.cfg = cr.Config(repo=installer, assets=self.repo)
+        self.assertEqual(self.unpack(pack)[0], 0)
+        self.assertEqual(self.fetch()[0], 0)
+        rc, out = self.sync(init=False)
         self.assertEqual(rc, 0, out)
-        self.assertEqual(self.tree(other), self.tree(self.stick))
-        rc, out = self.unpack(pack, other)                                                   # nothing to do twice
-        self.assertIn("thing", out)
-        self.assertNotIn("unpacked", out)
+        self.assertEqual((self.stick / "ISO/2-Rescue/WinRE.wim").read_bytes(), b"private recovery image")
+        self.assertIn("Private WinRE", (self.stick / "ventoy/ventoy.json").read_text())
 
-        (self.repo / "local.toml").write_text(mac.split("\n\n")[1])                         # "thing" is dropped
+    def test_retired_mac_tools_are_omitted_from_new_packs_and_kept_on_old_sticks(self):
+        (self.repo / "local.toml").write_text('''
+[overrides.onyx-tahoe]
+enabled = true
+
+[[tool]]
+name = "legacy-utility"
+title = "Legacy utility"
+kind = "app"
+platform = "mac"
+source = "local"
+path = "byo/Legacy.zip"
+''')
         self.cfg = cr.Config(repo=self.repo)
-        self.assertEqual(self.sync(init=False)[0], 0)
-        self.assertFalse((self.stick / "Mac/thing").exists())
-        self.assertTrue((self.stick / "Mac/disk-tool/Disk.dmg").is_file())
-        self.assertNotIn("Thing", (self.stick / "Mac/README.txt").read_text())
+        self.assertNotIn("legacy-utility", {t["name"] for t in self.cfg.tools})
+        self.assertEqual(self.fetch()[0], 0)
+        pack, _ = self.pack()
 
-        for bad in ('platform = "amiga"', 'platform = "mac"\nkind = "iso"\ncategory = "rescue"'):
-            (self.repo / "local.toml").write_text(
-                f'[[tool]]\nname = "bad"\ntitle = "Bad"\nkind = "app"\nsource = "local"\npath = "byo/x"\n{bad}\n'
-                .replace('kind = "app"\n', '' if "kind" in bad else 'kind = "app"\n'))
-            with self.assertRaisesRegex(cr.RescueError, "platform can only be"):
-                cr.Config(repo=self.repo)
+        # An old pack placed this app in a separate folder and stored its ZIP as downloaded.
+        legacy = self.tmp / "legacy.zip"
+        app = zipped({"Legacy.app/file": b"app"})
+        rel = "Mac/legacy-utility/Legacy.zip"
+        with zipfile.ZipFile(pack) as src, zipfile.ZipFile(legacy, "w") as dst:
+            self.assertFalse(any(n.startswith("stick/Mac/") for n in src.namelist()))
+            for item in src.infolist():
+                content = src.read(item)
+                if item.filename == cr.PACK_META:
+                    meta = json.loads(content)
+                    self.assertNotIn("app_roots", meta)
+                    meta["apps"]["legacy-utility"] = "1"
+                    meta["app_roots"] = {"legacy-utility": "Mac"}
+                    content = json.dumps(meta)
+                dst.writestr(item, content)
+            dst.writestr(f"stick/{rel}", app)
+
+        rc, out = self.unpack(legacy)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.sync(init=False)[0], 0)
+        rc, out = self.unpack(pack)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual((self.stick / rel).read_bytes(), app)
+        self.assertFalse((self.stick / "Apps/legacy-utility").exists())
+        self.assertTrue((self.stick / "Apps/sysinternals").is_dir())
+        self.assertEqual(cr._load_hashes(self.stick)["legacy-utility"]["dir"], "Mac/legacy-utility")
+
+        # Once the user has deleted a retired folder, both update paths forget its old records.
+        for update in (lambda: self.sync(init=False), lambda: self.unpack(pack)):
+            with self.subTest(update=update):
+                self.assertEqual(self.unpack(legacy)[0], 0)
+                shutil.rmtree((self.stick / rel).parent)
+                rc, out = update()
+                self.assertEqual(rc, 0, out)
+                state = json.loads((self.stick / cr.STATE_DIR / "state.json").read_text())
+                self.assertNotIn("legacy-utility", state["apps"])
+                self.assertNotIn("legacy-utility", cr._load_hashes(self.stick))
 
     def test_packs_from_before_the_rename_still_unpack(self):
         self.fetch()
@@ -2489,8 +2513,8 @@ class TestPack(Base):
             rc, log = self.run_quiet(cr.cmd_pack, self.cfg,
                                      type("A", (), {"output": str(out), "public": True, "split": 0.0625})())
         self.assertEqual(rc, 0, log)
-        self.assertIn("A public pack: the tools anyone can download, as the project ships them.", log)
-        self.assertIn("it can be shared", log)
+        self.assertIn("A public pack: tools the project bundles for sharing.", log)
+        self.assertIn("The public pack is ready to share.", log)
         with zipfile.ZipFile(out) as z:
             self.assertFalse(any("mine.iso" in n for n in z.namelist()))
             self.assertTrue(any(n.endswith("systemrescue-12.02-amd64.iso") for n in z.namelist()))
@@ -2623,6 +2647,7 @@ class TestPack(Base):
                 self.assertEqual(cr._shareable(cfg, t, {**entry, "url": "https://my.example/x"}), "elsewhere", name)
                 self.assertEqual(cr._shareable(cfg, t, {**entry, "path": "/home/me/mine.bin"}), "no", name)
                 self.assertEqual(cr._shareable(cfg, {**t, "byo": True}, entry), "no", name)
+                self.assertEqual(cr._shareable(cfg, {**t, "redistribute": False}, entry), "no", name)
                 self.assertEqual(cr._shareable(cfg, t, {}), "absent", name)
                 # nothing gets through unchecked: no checksum in the record, no file, no name
                 for missing in ({"sha256": None, "sha256_download": None}, {"final": None}, {"source_file": None},

@@ -12,6 +12,9 @@ cp ~/Downloads/SpinRite.iso byo/spinrite.iso
 
 | File | Menu entry |
 |---|---|
+| `UALinux_Rescue_Pack.iso` | UALinux Rescue Pack |
+| `EasyUEFI.wim` | EasyUEFI |
+| `Passware_Kit_Forensic.wim` | Passware Kit Forensic |
 | `macrium-reflect.iso` | Macrium Reflect Rescue |
 | `aomei-backupper.iso` | AOMEI Backupper |
 | `easeus-todo-backup.iso` | EaseUS Todo Backup |

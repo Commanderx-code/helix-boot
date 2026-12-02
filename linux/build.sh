@@ -25,6 +25,7 @@ mapfile -t files < <(git -C "$REPO" ls-files -- \
 ((${#files[@]})) || die "no files to pack (run this from a git checkout)"
 
 work=$(mktemp -d)
+files+=(scripts/pack-update.py)
 trap 'rm -rf -- "$work"' EXIT
 tar -C "$REPO" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - -- "${files[@]}" \
   | gzip -9n >"$work/payload.tar.gz"

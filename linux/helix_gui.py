@@ -8,6 +8,7 @@ and not a drive letter, and Ventoy is installed by its own Linux script.
     linux/helix_gui.py              the window
     linux/helix_gui.py --list       USB sticks as JSON (--all: every disk, marked)
     linux/helix_gui.py --self-update   get the latest release of this program, verified
+    linux/helix_gui.py --online-pack [--pack ZIP]   download or update a public HelixPack
     linux/helix_gui.py --add-launcher  put Helix Boot in your applications menu (--remove-launcher takes it out)
 
 Nothing here runs as root but two things, each behind the desktop's own password dialog
@@ -487,6 +488,8 @@ def main(argv: list[str] | None = None) -> int:
     on_linux()
     app.tidy_old_program()
     try:
+        if "--online-pack" in argv:
+            return app.cli(argv)
         if "--self-update" in argv:
             print(app.self_update())
             return 0

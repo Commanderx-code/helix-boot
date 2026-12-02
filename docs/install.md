@@ -1,7 +1,7 @@
 # Installing and updating
 
 Every way to make a Helix Boot stick and keep it current: the Linux scripts, the one-file
-downloads for Linux, Windows and Mac, and the window on Windows and Linux.
+downloads and desktop apps for Linux and Windows.
 
 ## The ways in
 
@@ -40,6 +40,12 @@ for damage; `./HelixBoot.sh --help` lists the rest. Your
 `local.toml` and `byo/` folder live next to it, and a pack beside it is used
 with no downloads.
 
+**Linux, first run from a script.** Run `bash bootstrap.sh` to download and verify
+the current release's `HelixBoot.sh`, then open its menu. Later runs reuse the
+installer in `${XDG_DATA_HOME:-$HOME/.local/share}/helix-boot/installer/`.
+The script also uses an existing `HelixBoot.sh` beside it and passes arguments
+such as `install` or `refresh` through.
+
 **Linux, in a window.** Download **`HelixBoot-linux-x86_64`** from
 [Releases](https://github.com/Commanderx-code/helix-boot/releases), put it in a
 folder of its own, then `chmod +x HelixBoot-linux-x86_64 && ./HelixBoot-linux-x86_64`.
@@ -66,28 +72,6 @@ Windows SmartScreen may still warn, because the `.exe` isn't code-signed yet.
 The [code signing policy](code-signing.md) says how signed releases are
 made, and has the privacy policy: what the app contacts, and what it changes
 on your PC.
-
-**Mac.** Download **`HelixBoot-mac-arm64`** (Apple Silicon) or
-**`HelixBoot-mac-x86_64`** (Intel) from
-[Releases](https://github.com/Commanderx-code/helix-boot/releases). There is
-nothing else to install. Put it in a folder of its own, and in Terminal:
-
-```sh
-chmod +x HelixBoot-mac-arm64
-xattr -d com.apple.quarantine HelixBoot-mac-arm64   # it isn't signed by Apple, so macOS would refuse it
-./HelixBoot-mac-arm64                               # update the stick that's plugged in: it asks first
-```
-
-`check` reads the stick back for damage and `look` changes its theme, as
-`check.sh` and `theme.sh` do. From a clone of this repo, run the same thing as
-`python3 mac/helix-mac` (Python 3.11 or newer).
-
-Creating a stick on a Mac is **experimental**: `./HelixBoot-mac-arm64 install --disk disk4`
-(add `--test` to test the stick first).
-Ventoy has no installer for macOS, so this writes Ventoy's layout onto the disk
-itself, as Ventoy's own installer does on Linux. CI makes a stick this way on a
-Mac and boots it in a virtual PC, but it hasn't been tried on many real sticks.
-If yours doesn't boot, make it once on a PC and keep it current from the Mac.
 
 **From a stick.** Every Helix Boot stick carries both apps in its `HelixBoot`
 folder, so a stick can be updated, or its look changed, from any PC: run
@@ -178,3 +162,10 @@ the `.exe` is chosen for you. From the command line, add
 opens the Look window, or changes the look with `--theme`, `--icons` and so on
 (`--export-look` / `--import-look` save and load one). `--check E:\` checks a
 stick, and `--updates` lists the tools with newer versions.
+
+**Get latest pack** in the Windows and Linux windows downloads the public
+HelixPack from the Files page, or reuses files from a supported ZIP you already
+have. It selects the verified result for Install or Update stick. In the Linux
+terminal menu, choose **Download or update a public HelixPack**, or use
+`./HelixBoot.sh install --online-pack` for a new stick and
+`./HelixBoot.sh refresh --online-pack --from Helix.zip` for an existing one.

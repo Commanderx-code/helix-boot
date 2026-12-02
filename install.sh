@@ -29,12 +29,13 @@ Options:
   --test             test the stick before filling it: write it full and read it
                      back (slow). A failing or fake stick is found now, not later
   --from PACK        use a pack made by "helix pack" instead of downloading
+  --online-pack      get the latest public pack (reuse --from PACK if supplied)
   --list             just list USB sticks and exit
   -h, --help         this help
 EOF
 }
 
-gpt=1 secure=1 reserve='' skip_fetch=0 dev='' list_only=0 from='' test=0
+gpt=1 secure=1 reserve='' skip_fetch=0 dev='' list_only=0 from='' test=0 online_pack=0
 
 show_sticks() {
   local i p s m
@@ -51,6 +52,7 @@ while (($#)); do
     --skip-fetch) skip_fetch=1 ;;
     --test) test=1 ;;
     --from) from=${2:?--from needs a pack .zip}; shift ;;
+    --online-pack) online_pack=1 ;;
     --list) list_only=1 ;;
     -h|--help) usage; exit 0 ;;
     /dev/*) dev=$1 ;;
@@ -74,6 +76,12 @@ need sudo
 ((gpt)) && need parted  # Ventoy can only make GPT sticks with parted
 
 # ── 1. Download + verify everything first ────────────────────────────────
+if ((online_pack)); then
+  ((skip_fetch == 0)) || die "--online-pack cannot be combined with --skip-fetch"
+  base=()
+  [[ -z $from ]] || base=(--base "$from")
+  from=$("$HELIX" online-pack "${base[@]}")
+fi
 if [[ -n $from ]]; then
   [[ -f $from ]] || die "can't find the pack $from"
   from=$(realpath -- "$from")

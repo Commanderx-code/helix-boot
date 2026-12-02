@@ -11,9 +11,10 @@ bring-your-own tools and the Ventoy installer, and a new stick needs no internet
 ./refresh.sh --from helix-boot-<version>-<date>.zip # update a stick
 ```
 
-`./helix pack --public` makes a pack you can share: only the tools anyone can
-download, without your own files, your additions in `local.toml`, or your
-icons and splash. `--split` also cuts a pack into 2 GiB pieces in a folder
+`./helix pack --public` makes a pack you can share. It leaves personal files
+and tools marked `redistribute = false` in `tools.toml` out of the archive.
+Install or update online to get those tools from their publishers.
+`--split` also cuts a pack into 2 GiB pieces in a folder
 beside it, with a checksum and a script that joins them, checks the result and
 starts the installer: for uploading or sending one.
 
@@ -32,13 +33,49 @@ latest released `HelixBoot.exe`, each checked against its published checksum.
 
 Inside is the stick exactly as `helix sync` lays it out, with boot images
 stored uncompressed and each one's sha256 recorded: the boot images, the apps,
-the Mac tools, every theme preset and your own icons and splash. Extracting
+every theme preset and your own icons and splash. Extracting
 streams files straight onto the stick and checks every image, so a damaged pack
 is caught, not booted. A stick filled from a pack refreshes normally
 afterwards, keeps the look it had, and keeps tools the pack doesn't have
 ([why](engine.md#updating-from-more-than-one-pc)).
 
+## Update an existing ZIP
+
+In the Windows and Linux apps, select **Get latest pack** and choose your
+starting ZIP. In the Linux terminal, run:
+
+```sh
+./HelixBoot.sh online-pack --base Helix.zip
+```
+
+The installer prepares a verified public pack in its cache. With no supported
+starting pack it can download the whole public ZIP when the Files page offers
+one. A local pack selected for offline use needs no network access.
+
+Download `update-pack.py` from the [Files page](https://helixtech.app/files/).
+Keep your original pack and run the updater beside it with Python 3.11 or later.
+
+```sh
+python3 update-pack.py apply Helix.zip
+```
+
+On Windows use `py -3` in place of `python3`. The script can read the original
+`Helix.zip` wrapper or the joined pack. It downloads the update for your
+starting pack, verifies the files by SHA-256, and writes a new ZIP locally.
+Keep enough space for the new ZIP alongside the original.
+
+For a full update with your own Lazarus PE and BYO files, use the supplied full
+update ZIP and point at an authorized copy of its media folder.
+
+```sh
+python3 update-pack.py apply Helix.zip --update full-update.zip --media-dir ./media
+```
+
+The media folder uses `pe/out/LazarusPE.iso` and `byo/` paths. The updater
+verifies these images by SHA-256 and reuses identical files already in the
+starting pack.
+
 > [!IMPORTANT]
-> A pack holds your licensed tools, so keep it private: a drive, a NAS or your
+> A personal pack holds your licensed tools, so keep it private: a drive, a NAS or your
 > own cloud storage, never a public repo or release. Packs made in this folder
 > are git-ignored.

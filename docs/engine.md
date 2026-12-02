@@ -77,17 +77,16 @@ write or a stick pulled out too soon. If it happens again after an update
 repaired it, the check says so and says to replace the stick.
 
 A stick whose filesystem is damaged is another matter: files can't be read at
-all (an "Input/output error"), and an update can't fix that. The engine, the
-Windows app and the Mac tool then stop and give the repair command for the
-system they run on (`fsck` on Linux, `chkdsk` on Windows, `diskutil
-repairVolume` on a Mac). Repair it, update, and check the stick.
+all (an "Input/output error"), and an update can't fix that. The engine and desktop apps
+give the repair command for the operating system (`fsck` on Linux or `chkdsk`
+on Windows). Repair it, update, and check the stick.
 
 A check is only useful if it happens. The stick records the day it was last
 read back in full, and an update says so once that is over 30 days ago.
 
 ## Testing a stick
 
-`helix test <mount>` (`./install.sh --test`, `helix-mac install --test`, or
+`helix test <mount>` (`./install.sh --test` or
 **Install tests the stick first** in the Windows app) is for a stick you are
 about to trust. It fills the free space with data that is different in every
 megabyte, reads all of it back from the stick itself, and deletes it. A stick
@@ -186,6 +185,7 @@ An update removes a tool from the stick only when it brings a newer copy of
 that tool, you switched the tool off in `local.toml` (`enabled = false`), or
 the PC that put it there no longer has it. Tools from another PC stay where they are, with their
 names, tips and icons in the menu: your paid tools when you update from the
-Windows app on a second machine, or a tool whose download just failed. The run
-lists what it kept; `./refresh.sh --prune-unknown` removes them. The stick's own
+Windows app on a second machine, or a tool whose download just failed. Boot images
+installed from a private pack also stay if the updating PC has no source for them.
+The run lists what it kept; `./refresh.sh --prune-unknown` removes them. The stick's own
 icons and splash stay the same way when the updating PC has none of its own.

@@ -7,6 +7,7 @@ root = Path(SPECPATH).parent
 datas = [
     (str(root / "helix"), "."),
     (str(root / "tools.toml"), "."),
+    (str(root / "scripts" / "pack-update.py"), "scripts"),
     (str(root / "pe" / "launcher"), "pe/launcher"),
     (str(root / "pe" / "lazarus"), "pe/lazarus"),
     (str(root / "byo" / "README.md"), "byo"),
@@ -20,7 +21,8 @@ datas += [(str(p), (Path("theme") / p.parent.relative_to(root / "theme")).as_pos
 
 # The window itself is windows/helix_boot.py, imported as a module: found here, and read for
 # what it imports (it names everything the engine needs, which is loaded from a file).
-a = Analysis([str(root / "linux" / "helix_gui.py")], pathex=[str(root / "windows")], datas=datas)
+a = Analysis([str(root / "linux" / "helix_gui.py")], pathex=[str(root / "windows")], datas=datas,
+             hiddenimports=["fcntl"])
 pyz = PYZ(a.pure)
 exe = EXE(
     pyz, a.scripts, a.binaries, a.datas,
