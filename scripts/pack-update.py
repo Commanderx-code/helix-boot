@@ -303,22 +303,32 @@ def sidecar(path):
     return path.with_name(path.name + ".verified")
 
 
-def remember_digest(path, digest):
+def remember_digest(path, digest, target=None):
     stat = path.stat()
-    sidecar(path).write_text(json.dumps({"size": stat.st_size, "mtime_ns": stat.st_mtime_ns, "sha256": digest}),
-                             encoding="utf-8")
+    record = {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns, "sha256": digest}
+    if target is not None:
+        record["target"] = target
+    sidecar(path).write_text(json.dumps(record), encoding="utf-8")
+
+
+def fresh_sidecar(path):
+    """The <zip>.verified record, while the file's size and mtime_ns still match it."""
+    stat = path.stat()
+    try:
+        saved = json.loads(sidecar(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if isinstance(saved, dict) and saved.get("size") == stat.st_size and saved.get("mtime_ns") == stat.st_mtime_ns:
+        return saved
+    return None
 
 
 def verified_current(path, full, remember=True):
     """True when the whole file is the catalog's full pack. Unchanged files reuse the hash in <zip>.verified."""
-    stat = path.stat()
-    if not full or stat.st_size != full["size"]:
+    if not full or path.stat().st_size != full["size"]:
         return False
-    try:
-        saved = json.loads(sidecar(path).read_text(encoding="utf-8")) if remember else None
-    except (OSError, ValueError):
-        saved = None
-    if isinstance(saved, dict) and saved.get("size") == stat.st_size and saved.get("mtime_ns") == stat.st_mtime_ns:
+    saved = fresh_sidecar(path) if remember else None
+    if saved is not None:
         digest = saved.get("sha256")
     else:
         with path.open("rb") as stream:
@@ -326,6 +336,12 @@ def verified_current(path, full, remember=True):
         if remember:
             remember_digest(path, digest)
     return digest == full["sha256"]
+
+
+def built_current(path, target, channel):
+    """True for a pack this updater built from a verified delta and that is unchanged since."""
+    saved = fresh_sidecar(path)
+    return saved is not None and saved.get("target") == target and pack_id(path, channel) == target
 
 
 def prepare_public_pack(cache, base, download, source=FEED):
@@ -368,7 +384,9 @@ def _prepare_pack(cache, base, download, channel, auth, source):
             try:
                 # Matching metadata is not enough to call a pack current: its installer/ files could differ.
                 # Only files in the cache keep a <zip>.verified, so nothing beside a supplied pack can vouch for it.
-                if verified_current(path, full, remember=path.parent == cache):
+                in_cache = path.parent == cache
+                if verified_current(path, full, remember=in_cache) or (
+                        in_cache and built_current(path, target, channel)):
                     return path
                 found = pack_id(path)
                 if found in updates and start is None:
@@ -399,6 +417,11 @@ def _prepare_pack(cache, base, download, channel, auth, source):
                        catalog=catalog, fetch=fetch)
         item = updates[start]
         (cache / f"{item['sha256']}-{catalog_file(item)}").unlink(missing_ok=True)
+        if result == ready:
+            # apply checked every member against the delta and the metadata against the catalog target.
+            # It is not byte-identical to the full pack, so the sidecar names the target it was built for.
+            with ready.open("rb") as stream:
+                remember_digest(ready, file_digest(stream, "sha256").hexdigest(), target)
         return result
 
     if full is None:
@@ -491,8 +514,12 @@ def apply_command(args):
         return apply(args)
     args.update = FRIENDS_FEED
     print("Sign in to download the friends pack.", file=sys.stderr)
-    user = input("User name: ").strip()
-    return apply(args, auth=basic_auth(user, getpass("Password: ")))
+    try:
+        user = input("User name: ").strip()
+        password = getpass("Password: ")
+    except (EOFError, OSError):
+        raise UpdateError("the friends pack needs a sign-in: run this in a terminal") from None
+    return apply(args, auth=basic_auth(user, password))
 
 
 def main():

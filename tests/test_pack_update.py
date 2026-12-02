@@ -1,6 +1,6 @@
 """Check the standalone offline pack updater without downloading or touching a stick."""
 import argparse
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from hashlib import sha256
 import io
 import json
@@ -283,3 +283,68 @@ class PackUpdateTests(unittest.TestCase):
                 self.assertTrue(verified_current(path, full))
                 self.assertEqual(len(calls), 2)
                 self.assertFalse(verified_current(path, dict(full, sha256="0" * 64)))
+
+    def delta_setup(self, root):
+        """A public delta from an old pack to a target, served from root by file name."""
+        base, target, delta, catalog = (root / n for n in ("Helix.zip", "latest.zip", "diff.zip", "latest.json"))
+        make_zip(base, {META: b"{}", "stick/ISO/Old/tool.iso": b"reuse"})
+        make_zip(target, {META: b'{"public":true}', "stick/ISO/New/tool.iso": b"reuse",
+                          "installer/install.sh": b"new installer"})
+        with redirect_stdout(io.StringIO()):
+            UPDATER["build"](argparse.Namespace(base=base, target=target, output=delta, sources=None,
+                                                catalog=catalog, channel="public"))
+        downloads = []
+
+        def download(url, saved):
+            downloads.append(url)
+            saved.write_bytes(delta.read_bytes())
+
+        def serve(url, auth=None):
+            return io.BytesIO((root / url.rsplit("/", 1)[-1]).read_bytes())
+
+        return base, download, downloads, serve
+
+    def test_delta_built_pack_is_current_next_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base, download, downloads, serve = self.delta_setup(root)
+            prepare = UPDATER["prepare_public_pack"]
+            source = "https://example.com/files/pack-updates/latest.json"
+            with patch.dict(prepare.__globals__, open_https=serve), redirect_stdout(io.StringIO()):
+                built = prepare(root / "cache", base, download, source)
+                self.assertEqual(len(downloads), 1)
+                self.assertEqual(prepare(root / "cache", base, download, source), built)
+                self.assertEqual(prepare(root / "cache", None, download, source), built)
+            self.assertEqual(len(downloads), 1)
+            self.assertEqual(json.loads((root / "cache" / (built.name + ".verified")).read_text())["target"],
+                             sha256(b'{"public":true}').hexdigest())
+
+    def test_stale_target_sidecar_not_trusted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base, download, downloads, serve = self.delta_setup(root)
+            prepare = UPDATER["prepare_public_pack"]
+            source = "https://example.com/files/pack-updates/latest.json"
+            with patch.dict(prepare.__globals__, open_https=serve), redirect_stdout(io.StringIO()):
+                built = prepare(root / "cache", base, download, source)
+                target = sha256(b'{"public":true}').hexdigest()
+                self.assertTrue(UPDATER["built_current"](built, target, "public"))
+                stat = built.stat()
+                built.write_bytes(built.read_bytes())
+                os.utime(built, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+                self.assertFalse(UPDATER["built_current"](built, target, "public"))
+                self.assertEqual(prepare(root / "cache", base, download, source), built)
+            self.assertEqual(len(downloads), 2)
+
+    def test_friends_apply_without_a_terminal_fails_cleanly(self):
+        def no_tty(prompt=""):
+            raise EOFError
+
+        main = UPDATER["main"]
+        stderr = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(main.__globals__, input=no_tty, getpass=no_tty), \
+                patch("sys.argv", ["pack-update.py", "apply", str(Path(tmp) / "Helix.zip"), "--friends"]), \
+                redirect_stderr(stderr):
+            self.assertEqual(main(), 1)
+        self.assertIn("the friends pack needs a sign-in: run this in a terminal", stderr.getvalue())
+        self.assertNotIn("Traceback", stderr.getvalue())
