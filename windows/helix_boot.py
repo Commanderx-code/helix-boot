@@ -841,7 +841,7 @@ def choose_online_pack(parent, base: str | None) -> tuple[str, str | None] | Non
     channel = "friends" if friends else "public"
     if base is None:
         choice = messagebox.askyesnocancel(
-            APP, "Reuse an existing HelixPack ZIP? Choose No to download the full public pack."
+            APP, f"Reuse an existing HelixPack ZIP? Choose No to download the full {channel} pack."
         )
         if choice is None:
             return None
@@ -864,6 +864,18 @@ def ask_sign_in(parent) -> tuple[str, str] | None:
     if password is None:
         return None
     return user.strip(), password
+
+
+def answer_sign_in(parent, reply: queue.Queue) -> None:
+    """Ask for the sign-in for a waiting worker. It always gets an answer: a dialog that fails
+    counts as cancelled, so the worker never waits forever."""
+    ans = None
+    try:
+        ans = ask_sign_in(parent)
+    except Exception as e:
+        print(f"Couldn't show the sign-in dialog: {e}")
+    finally:
+        reply.put(ans)
 
 
 def dialog_sign_in() -> tuple[str, str] | None:
@@ -1277,6 +1289,7 @@ def gui(selftest: bool = False) -> int:
             messagebox.showinfo(APP, str(path))
 
     def pump():
+        again = True                    # whatever goes wrong below, keep draining the queue
         try:
             while True:
                 item = q.get_nowait()
@@ -1318,7 +1331,7 @@ def gui(selftest: bool = False) -> int:
                     bar.start(12)
                 elif item[0] == "signin":
                     bar.stop()
-                    item[1].put(ask_sign_in(root))
+                    answer_sign_in(root, item[1])
                     bar.config(mode="indeterminate")
                     bar_text("Working…")
                     bar.start(12)
@@ -1341,10 +1354,13 @@ def gui(selftest: bool = False) -> int:
                         if messagebox.askyesno(APP, "Start the new version now? (This window closes.)"):
                             start_again()
                             root.destroy()
+                            again = False
                             return
         except queue.Empty:
             pass
-        root.after(100, pump)
+        finally:
+            if again:
+                root.after(100, pump)
 
     b_refresh.config(command=refresh)
     b_log.config(command=toggle_log)

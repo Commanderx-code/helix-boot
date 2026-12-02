@@ -354,6 +354,24 @@ class TestFlows(unittest.TestCase):
             app.get_online_pack(base, channel, None)
         self.assertEqual(op.call_args.kwargs["channel"], "public")
 
+    def test_the_starting_zip_question_names_the_chosen_pack(self):
+        for friends, word in ((True, "friends"), (False, "public")):
+            with mock.patch("tkinter.messagebox.askyesnocancel", side_effect=[friends, False]) as ask:
+                app.choose_online_pack(None, None)
+            self.assertIn(f"download the full {word} pack", ask.call_args_list[1].args[1])
+
+    def test_a_failing_sign_in_dialog_still_answers_the_worker(self):
+        import queue
+        reply = queue.Queue()
+        with mock.patch.object(app, "ask_sign_in", side_effect=RuntimeError("Tk broke")), \
+                redirect_stdout(io.StringIO()):
+            app.answer_sign_in(None, reply)
+        self.assertIsNone(reply.get(timeout=1))
+        reply = queue.Queue()
+        with mock.patch.object(app, "ask_sign_in", return_value=("ann", "pw")):
+            app.answer_sign_in(None, reply)
+        self.assertEqual(reply.get(timeout=1), ("ann", "pw"))
+
     def test_choice_cancel_at_either_question(self):
         self.assertIsNone(self._choose([None]))
         self.assertIsNone(self._choose([True, None]))
