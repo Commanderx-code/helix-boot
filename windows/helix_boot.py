@@ -866,6 +866,18 @@ def ask_sign_in(parent) -> tuple[str, str] | None:
     return user.strip(), password
 
 
+def dialog_sign_in() -> tuple[str, str] | None:
+    """The friends pack sign-in for the command line. The app is built without a console, so
+    there is no terminal to ask on: it shows the window's sign-in dialogs on a hidden root."""
+    import tkinter as tk
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        return ask_sign_in(root)
+    finally:
+        root.destroy()
+
+
 def sign_in_from_worker(q: queue.Queue):
     """An `ask` for cr.online_pack that runs on a worker thread: it has the main thread (which
     drains q) show the dialogs, and waits for the answer."""
@@ -1825,7 +1837,7 @@ def cli(argv: list[str]) -> int:
             if a.install is not None and not a.yes:
                 raise RescueError("--install erases the disk; add --yes to confirm")
             a.pack = str(cr.online_pack(config(), a.pack, channel="friends" if a.friends_pack else "public",
-                                        ask=cr._terminal_sign_in))
+                                        ask=dialog_sign_in))
             if a.install is None and a.update is None and not a.unpack_to:
                 print(a.pack)
                 return 0

@@ -40,7 +40,9 @@ password:
 
 The sign-in is remembered in `~/.config/helix-boot/friends.json` (mode 0600;
 on Windows `%APPDATA%\HelixBoot\friends.json`), and asked for again if the
-site rejects it. An interrupted download resumes. Given an older pack,
+site rejects it. On Linux the command line asks in the terminal;
+`HelixBoot.exe --friends-pack` on Windows asks in a dialog. An interrupted
+download resumes. Given an older pack,
 only the changed files are downloaded.
 
 The pack carries its own installer, so on another Linux PC the zip is all you need:

@@ -176,7 +176,8 @@ Linux, run `./install.sh --friends-pack`, `./refresh.sh --friends-pack` or
 `./HelixBoot.sh friends-pack`, or choose item 8 in the menu, **Download or
 update the friends pack (needs a sign-in)**. In the Windows and Linux windows,
 **Get latest pack** asks **Get the friends pack?**; answering yes shows a
-sign-in dialog. From the Windows command line use `HelixBoot.exe --friends-pack`.
+sign-in dialog. From the Windows command line use `HelixBoot.exe --friends-pack`;
+it asks for the sign-in in the same dialog, not in the terminal.
 The sign-in is remembered and asked again if rejected. `HelixBoot.exe
 --forget-sign-in` clears it; that option is command-line only, with no button.
 The Linux installer now checks for a USB stick before downloading a pack, so

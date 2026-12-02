@@ -391,8 +391,27 @@ class TestFlows(unittest.TestCase):
         with mock.patch.object(app.cr, "online_pack", return_value=Path("p.zip")) as op:
             code, out = self._cli(["--friends-pack"])
         self.assertEqual(code, 0)
-        op.assert_called_once_with("cfg", None, channel="friends", ask=app.cr._terminal_sign_in)
+        op.assert_called_once_with("cfg", None, channel="friends", ask=app.dialog_sign_in)
         self.assertIn("p.zip", out)
+
+    def test_command_line_sign_in_uses_the_dialogs_on_a_hidden_window(self):
+        # The exe is built without a console (stdin is None), so the terminal prompt can't work.
+        made = []
+
+        def tk():
+            made.append(mock.Mock())
+            return made[-1]
+        with mock.patch("tkinter.Tk", side_effect=tk), \
+                mock.patch.object(app, "ask_sign_in", return_value=("ann", "pw")) as ask:
+            self.assertEqual(app.dialog_sign_in(), ("ann", "pw"))
+        ask.assert_called_once_with(made[0])
+        made[0].withdraw.assert_called_once_with()
+        made[0].destroy.assert_called_once_with()
+        with mock.patch("tkinter.Tk", side_effect=tk), \
+                mock.patch.object(app, "ask_sign_in", side_effect=RuntimeError("no display")):
+            with self.assertRaises(RuntimeError):
+                app.dialog_sign_in()
+        made[1].destroy.assert_called_once_with()
 
     def test_cli_online_pack_stays_public(self):
         with mock.patch.object(app.cr, "online_pack", return_value=Path("p.zip")) as op:
