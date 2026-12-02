@@ -20,3 +20,6 @@ tests/boot/out/
 windows/version-info.txt
 tool-choices.json
 *.zip.sha256
+
+# planning notes stay local
+docs/superpowers/
