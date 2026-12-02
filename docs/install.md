@@ -169,3 +169,16 @@ have. It selects the verified result for Install or Update stick. In the Linux
 terminal menu, choose **Download or update a public HelixPack**, or use
 `./HelixBoot.sh install --online-pack` for a new stick and
 `./HelixBoot.sh refresh --online-pack --from Helix.zip` for an existing one.
+
+**The friends pack** is a private pack ([what it holds](packs.md#the-friends-pack)).
+It needs a user name and password for the private part of the Files site. On
+Linux, run `./install.sh --friends-pack`, `./refresh.sh --friends-pack` or
+`./HelixBoot.sh friends-pack`, or choose item 8 in the menu, **Download or
+update the friends pack (needs a sign-in)**. In the Windows and Linux windows,
+**Get latest pack** asks **Get the friends pack?**; answering yes shows a
+sign-in dialog. From the Windows command line use `HelixBoot.exe --friends-pack`.
+The sign-in is remembered and asked again if rejected. `HelixBoot.exe
+--forget-sign-in` clears it; that option is command-line only, with no button.
+The Linux installer now checks for a USB stick before downloading a pack, so
+nothing large is fetched with no stick to write it to. On Debian, tools in
+`sbin` folders are now found for a normal user.

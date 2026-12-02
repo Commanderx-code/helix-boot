@@ -18,6 +18,31 @@ Install or update online to get those tools from their publishers.
 beside it, with a checksum and a script that joins them, checks the result and
 starts the installer: for uploading or sending one.
 
+## The friends pack
+
+`./helix pack --friends` makes a pack with tools set up the way the project
+ships them, for sharing with people I choose. It keeps the enabled
+bring-your-own tools and Lazarus PE. It leaves out the switched-off list,
+settings, splash and own icon packs. A tool whose files sit outside the
+folder is left out, with a warning. The pack's metadata says
+`"friends": true` and the file is named
+`helix-boot-<version>-<date>-friends.zip`. `--friends` and `--public` can't be
+combined.
+
+Friends get it from the private part of the Files site, behind a user name and
+password:
+
+```sh
+./HelixBoot.sh online-pack --friends                  # download the pack
+./HelixBoot.sh online-pack --friends --base Old.zip   # update an older one
+./HelixBoot.sh online-pack --forget-sign-in           # drop the saved sign-in
+```
+
+The sign-in is remembered in `~/.config/helix-boot/friends.json` (mode 0600;
+on Windows `%APPDATA%\HelixBoot\friends.json`), and asked for again if the
+site rejects it. An interrupted download resumes. Given an older pack,
+only the changed files are downloaded.
+
 The pack carries its own installer, so on another Linux PC the zip is all you need:
 
 ```fish

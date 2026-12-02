@@ -67,6 +67,9 @@ cd helix-boot
 
 <img src="docs/windows-app.png" alt="The Helix Boot app" width="480">
 
+A [friends pack](docs/packs.md#the-friends-pack) is a private pack shared with
+chosen people, behind a sign-in.
+
 [Installing and updating](docs/install.md) has every way in, the app's buttons
 one by one, and how to check a download.
 

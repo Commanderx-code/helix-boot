@@ -11,6 +11,13 @@ tagged releases also publish the Windows app.
 - The Files-page pack updater reuses unchanged files from an existing ZIP.
 - Windows and Linux installers can download or update a public HelixPack.
 - A first-run Linux script downloads and checks the official Helix Boot installer.
+- **Friends pack.** `helix pack --friends` makes a private pack with the tools
+  set up as the project ships them; `helix online-pack --friends` downloads or
+  updates one after a sign-in, remembers it, resumes and fetches only changed
+  files. Linux: `--friends-pack` for the installer and refresh script,
+  `HelixBoot.sh friends-pack`, and a menu item. Windows: **Get the friends
+  pack?**, sign-in dialogs, and `--friends-pack` and `--forget-sign-in` on the
+  command line.
 
 ### Changed
 - Active@ Data Studio appears under Live Operating Systems.
@@ -19,6 +26,8 @@ tagged releases also publish the Windows app.
   zipper now stands over the night landscape before the menu.
 
 ### Fixed
+- The Linux installer checks for a USB stick before downloading a pack.
+- Tools in `sbin` folders are found for a normal user on Debian.
 - Refresh keeps boot images supplied only by a private pack and clears stale
   records for Mac utilities already deleted from the stick.
 
