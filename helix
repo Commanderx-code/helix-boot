@@ -1589,10 +1589,11 @@ def _icons(cfg: Config) -> set[str]:
     return {f.stem for d in dirs + [cfg.repo / "byo" / "icons"] if d.is_dir() for f in d.glob("*.png")}
 
 
-def _pack_icons(cfg: Config) -> set[str]:
-    """Icon names in any icon pack (theme/icon-packs/<id>/, byo/icon-packs/<id>/)."""
+def _pack_icons(cfg: Config, friends: bool = False) -> set[str]:
+    """Icon names in any icon pack (theme/icon-packs/<id>/, byo/icon-packs/<id>/). friends: the
+    theme's only, as a friends pack leaves byo/icon-packs/ out."""
     theme = cfg.settings.get("theme")
-    roots = ([cfg.assets / theme / "icon-packs"] if theme else []) + [cfg.repo / "byo" / "icon-packs"]
+    roots = ([cfg.assets / theme / "icon-packs"] if theme else []) + ([] if friends else [cfg.repo / "byo" / "icon-packs"])
     return {f.stem for r in roots if r.is_dir() for f in r.glob("*/*.png")}
 
 
@@ -2067,7 +2068,8 @@ def _stick_extras(cfg: Config, placed: list[dict], apps: list[tuple],
                   friends: bool = False) -> list[tuple[str, Path | bytes]]:
     """The small files that go with the boot images: app launcher, theme, boot menu and
     `kind = "file"` tools such as Ventoy's wimboot plugin. friends: leave out your own look
-    (byo/splash.png and byo/icon-packs), keeping the icons your tools need."""
+    (byo/splash.png and byo/icon-packs), keeping the icons in byo/icons/ that the packed tools
+    and the categories (cat-*) need."""
     out: list[tuple[str, Path | bytes]] = []
     for c in cfg.categories.values():   # your own folders: a note in each, and a new stick has them too
         if c.get("user"):
@@ -2113,8 +2115,12 @@ def _stick_extras(cfg: Config, placed: list[dict], apps: list[tuple],
             if f.is_file() and f.suffix not in (".py", ".pyc") and "__pycache__" not in f.parts}
         mine = cfg.repo / "byo" / "icons"      # your own icons win over the theme's and a preset's
         if mine.is_dir():
-            files.update({f"mine/icons/{f.name}": f for f in sorted(mine.glob("*.png"))})
-            big = [(f.name, *wh) for f in sorted(mine.glob("*.png")) if (wh := _png_size(f)) and max(wh) > 128]
+            ours = sorted(mine.glob("*.png"))
+            if friends:                         # only those the pack's tools and categories use
+                packed = {p["name"] for p in placed} | {t["name"] for t, _, _ in apps}
+                ours = [f for f in ours if f.stem in packed or f.stem.startswith("cat-")]
+            files.update({f"mine/icons/{f.name}": f for f in ours})
+            big = [(f.name, *wh) for f in ours if (wh := _png_size(f)) and max(wh) > 128]
             if big:   # GRUB decodes each icon at full size: big ones use up its memory, later ones vanish
                 name, w, h = big[0]
                 warn(f"{len(big)} of your icons in byo/icons/ are much bigger than the 40x40 Ventoy shows "
@@ -2139,7 +2145,7 @@ def _stick_extras(cfg: Config, placed: list[dict], apps: list[tuple],
         info(f"no menu icon for {', '.join(bare)}: `theme/build-theme.py --local` makes letter badges")
     # Ventoy reads UTF-8 but not \u escapes, so write non-ASCII (→, ü …) as is
     # the menu with every icon the stick could show; _apply_look keeps those its look has
-    packs = _pack_icons(cfg) if icons else set()
+    packs = _pack_icons(cfg, friends=friends) if icons else set()
     vjson = json.dumps(build_ventoy_json(cfg, placed, icons | packs), indent=2, ensure_ascii=False) + "\n"
     out.append((BASE_JSON, vjson.encode("utf-8")))
     return out
@@ -3239,7 +3245,7 @@ def cmd_pack(cfg: Config, args) -> int:
         if outside:
             warn(f"left out of the friends pack, because their files are outside this folder: {', '.join(outside)}")
         cfg.switched_off = set()
-        cfg.settings = cfg.shipped_settings
+        cfg.settings = dict(cfg.shipped_settings)
         cfg.iso_root = cfg.settings.get("iso_root", "ISO")
         cfg.apps_root = cfg.settings.get("apps_root", "Apps")
         info("A friends pack: your tools, with the settings the project ships. Your splash, icon packs, "

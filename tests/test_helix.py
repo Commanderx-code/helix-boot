@@ -2936,6 +2936,57 @@ class FriendsPackTests(Base):
         self.assertFalse([n for n in names if "far.iso" in n or "Win11.iso" in n or "malwarebytes" in n])
         self.assertEqual(self.cfg.settings["theme"], "theme-night")     # (the caller's configuration is untouched)
 
+    def test_friends_pack_ships_only_the_icons_its_tools_need(self):
+        icons = self.repo / "byo/icons"
+        for name in ("far", "produkey", "cat-rescue", "cat-unused"):      # far, produkey: not in the pack
+            (icons / f"{name}.png").write_bytes(name.encode())
+        (self.repo / "byo/icon-packs/mine/kaspersky-rd.png").write_bytes(b"my pack's icon")
+        names, _, _, _ = self.make("friends.zip", friends=True)
+        theme = f"stick/{cr.THEME_SRC}"
+        mine = sorted(n.rpartition("/")[2] for n in names if n.startswith(f"{theme}/mine/icons/"))
+        self.assertEqual(mine, ["cat-rescue.png", "cat-unused.png", "r-studio.png"])
+        with zipfile.ZipFile(self.tmp / "friends.zip") as z:
+            menu = json.loads(z.read(f"stick/{cr.BASE_JSON}"))
+        classes = {c["class"] for c in menu.get("menu_class", [])}
+        self.assertIn("r-studio", classes)
+        self.assertNotIn("kaspersky-rd", classes)        # (only my icon pack has it, and that stays home)
+        self.assertNotIn("kaspersky-rd", cr._pack_icons(self.cfg, friends=True))
+        self.assertIn("kaspersky-rd", cr._pack_icons(self.cfg))
+
+    def test_friends_pack_settings_are_a_copy(self):
+        seen = []
+        real = cr._stick_extras
+
+        def spy(cfg, *a, **kw):
+            seen.append(cfg)
+            return real(cfg, *a, **kw)
+        with unittest.mock.patch.object(cr, "_stick_extras", spy):
+            self.make("friends.zip", friends=True)
+        self.assertEqual(seen[0].settings, self.cfg.shipped_settings)
+        self.assertIsNot(seen[0].settings, self.cfg.shipped_settings)
+
+    def test_enabled_overrides_outside_the_folder_are_left_out(self):
+        home = self.tmp / "home"
+        home.mkdir()
+        (home / "memtest86-far.iso").write_bytes(b"far memtest")
+        local = (self.repo / "local.toml").read_text()
+        local = local.replace('[overrides.windows11]\nenabled = false', '[overrides.windows11]\nenabled = true', 1)
+        local = local.replace('path = "byo/memtest86-pro.iso"', 'path = "~/memtest86-far.iso"', 1)
+        (self.repo / "local.toml").write_text(local)
+        with unittest.mock.patch.dict(os.environ, {"HOME": str(home)}):
+            self.cfg = cr.Config(repo=self.repo)
+            tools, outside = cr._friends_tools(self.cfg)
+            names = {t["name"] for t in tools}
+            self.assertNotIn("windows11", names)          # absolute path, elsewhere
+            self.assertNotIn("memtest86", names)          # ~ path, outside the folder
+            self.assertEqual(sorted(outside), ["Far Manager", "PassMark MemTest86 Free", "Windows 11 Setup"])
+            _, meta, _, log = self.make("friends.zip", friends=True)
+        self.assertIn("left out of the friends pack, because their files are outside this folder:", log)
+        for title in ("Windows 11 Setup", "PassMark MemTest86 Free"):
+            self.assertIn(title, log)
+        packed = {i["name"] for i in meta["isos"]}
+        self.assertFalse(packed & {"windows11", "memtest86"})
+
     def test_public_and_personal_packs_unchanged(self):
         names, meta, readme, _ = self.make("personal.zip")
         theme = f"stick/{cr.THEME_SRC}"
