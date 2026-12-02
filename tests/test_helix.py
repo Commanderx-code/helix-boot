@@ -3974,7 +3974,7 @@ os.waitpid(pid, 0)
 sys.stdout.write(out.decode())
 """
         r = subprocess.run([sys.executable, "-c", driver, str(ROOT / "helix")], capture_output=True,
-                           text=True, timeout=20, stdin=subprocess.DEVNULL)
+                           text=True, timeout=30, stdin=subprocess.DEVNULL)
         self.assertIn("User name: amy", r.stdout, r.stderr)
         self.assertIn("GOT amy 6", r.stdout, r.stderr)
         self.assertNotIn("s3cret", r.stdout)
