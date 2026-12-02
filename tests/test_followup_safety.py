@@ -2,7 +2,9 @@
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
+import tempfile
 import unittest
 import zipfile
 from pathlib import Path
@@ -124,6 +126,110 @@ class TestFollowupSafety(fixtures.Base):
         with self.assertRaisesRegex(cr.RescueError, "cached app checksum changed"):
             fixtures.TestPack.pack(self)
         self.assertFalse((self.tmp / "pack.zip").exists())
+
+
+class TestDebianPathAndEarlyChecks(unittest.TestCase):
+    ROOT = fixtures.ROOT
+
+    def path_after_sourcing(self, path):
+        """PATH after sourcing common.sh, and what to show when a check fails. stdin is not
+        inherited: when it is a socket, bash takes itself for an ssh session and reads the
+        system bashrc, which can change PATH before common.sh runs."""
+        r = subprocess.run([shutil.which("bash") or "/bin/bash", "-c",
+                            f'source "{self.ROOT}/scripts/common.sh"; printf %s "$PATH"'],
+                           env={"PATH": path}, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        said = f"returncode={r.returncode}\nstdout={r.stdout!r}\nstderr={r.stderr!r}"
+        self.assertEqual(r.returncode, 0, said)
+        return r.stdout.split(":"), said
+
+    def test_common_adds_sbin_to_path(self):
+        entries, said = self.path_after_sourcing("/usr/bin:/bin")
+        self.assertIn("/usr/sbin", entries, said)
+        self.assertIn("/sbin", entries, said)
+        self.assertEqual(entries[0], "/usr/bin", said)
+
+    def test_sbin_is_not_added_twice(self):
+        entries, said = self.path_after_sourcing("/usr/sbin:/usr/bin:/sbin:/bin")
+        self.assertEqual(entries, ["/usr/sbin", "/usr/bin", "/sbin", "/bin"], said)
+
+    def test_online_pack_checks_sticks_before_downloading(self):
+        self.check_sticks_before_download("--online-pack")
+
+    def test_friends_pack_checks_sticks_before_downloading(self):
+        self.check_sticks_before_download("--friends-pack")
+
+    def check_sticks_before_download(self, option):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            app = tmp / "app"
+            (app / "scripts").mkdir(parents=True)
+            shutil.copy2(self.ROOT / "install.sh", app / "install.sh")
+            shutil.copy2(self.ROOT / "scripts/common.sh", app / "scripts/common.sh")
+            marker = tmp / "downloaded"
+            stubs = tmp / "bin"
+            stubs.mkdir()
+
+            def stub(path, body):
+                path.write_text("#!/bin/sh\n" + body)
+                path.chmod(0o755)
+
+            stub(app / "helix", f'if [ "$1" = online-pack ]; then : > "{marker}"; fi\n')
+            stub(stubs / "python3", "exit 0\n")
+            stub(stubs / "sudo", "exit 0\n")
+            stub(stubs / "parted", "exit 0\n")
+            stub(stubs / "findmnt", "echo '/dev/sda1 ext4 uuid'\n")
+            stub(stubs / "swapon", "exit 0\n")
+            stub(stubs / "lsblk", 'case "$*" in *-J*) echo \'{"blockdevices": []}\' ;; *) echo "/dev/sda disk" ;; esac\n')
+            env = {**os.environ, "PATH": f"{stubs}:{os.environ['PATH']}", "NO_COLOR": "1", "HOME": str(tmp)}
+            r = subprocess.run([str(app / "install.sh"), option], capture_output=True, text=True,
+                               env=env, stdin=subprocess.DEVNULL, timeout=60)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("no USB sticks found", r.stdout + r.stderr)
+            self.assertFalse(marker.exists(), "the pack was downloaded before the stick check")
+
+    def test_sticks_are_listed_again_after_the_download(self):
+        # The pick comes after a download that can take hours: a stick plugged in meanwhile is
+        # offered, and the list the USB check uses is the fresh one.
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            app = tmp / "app"
+            (app / "scripts").mkdir(parents=True)
+            shutil.copy2(self.ROOT / "install.sh", app / "install.sh")
+            shutil.copy2(self.ROOT / "scripts/common.sh", app / "scripts/common.sh")
+            pack = tmp / "pack.zip"
+            pack.write_bytes(b"")
+            stubs = tmp / "bin"
+            stubs.mkdir()
+
+            def stub(path, body):
+                path.write_text("#!/bin/sh\n" + body)
+                path.chmod(0o755)
+
+            def disks(*paths):
+                return json.dumps({"blockdevices": [
+                    {"path": p, "size": "29G", "model": "Stick", "tran": "usb", "rm": True, "type": "disk"}
+                    for p in paths]})
+
+            stub(app / "helix", f'case "$1" in online-pack) echo "{pack}" ;; ventoy-path) echo "{tmp}" ;; esac\n')
+            stub(stubs / "sudo", "exit 0\n")
+            stub(stubs / "parted", "exit 0\n")
+            stub(stubs / "findmnt", "echo '/dev/sda1 ext4 uuid'\n")
+            stub(stubs / "swapon", "exit 0\n")
+            count = tmp / "scans"
+            stub(stubs / "lsblk", f"""case "$*" in
+  *-J*) n=$(cat "{count}" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "{count}"
+        if [ "$n" = 1 ]; then echo '{disks("/dev/sdb")}'; else echo '{disks("/dev/sdb", "/dev/sdc")}'; fi ;;
+  *) echo "/dev/sda disk" ;;
+esac
+""")
+            env = {**os.environ, "PATH": f"{stubs}:{os.environ['PATH']}", "NO_COLOR": "1", "HOME": str(tmp)}
+            r = subprocess.run([str(app / "install.sh"), "--online-pack"], capture_output=True, text=True,
+                               env=env, input="9\n", timeout=60)
+            out = r.stdout + r.stderr
+            self.assertNotEqual(r.returncode, 0, out)
+            self.assertEqual(count.read_text().strip(), "2", out)
+            self.assertIn("/dev/sdc", out)
+            self.assertIn("not a choice: 9", out)
 
 
 class TestVmDiskState(unittest.TestCase):

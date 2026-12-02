@@ -86,6 +86,55 @@ class TestLinuxInstaller(unittest.TestCase):
                      "Check for tool updates"):
             self.assertIn(line, r.stdout)
 
+    def test_friends_pack_command_passes_through(self):
+        self.run_it("--version")
+        app = next((self.home / "data/helix-boot/app").iterdir())
+        real = app / "helix"
+        real.write_text('#!/bin/sh\necho "ARGS:$*"\n')
+        r = self.run_it("friends-pack")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("ARGS:online-pack --friends", r.stdout)
+        (self.folder / "Helix.zip").write_bytes(b"x")
+        r = self.run_it("friends-pack")
+        self.assertIn(f"ARGS:online-pack --friends --base {self.folder / 'Helix.zip'}", r.stdout)
+
+    def test_friends_pack_uses_helix_zip_as_base_for_install(self):
+        self.run_it("--version")
+        app = next((self.home / "data/helix-boot/app").iterdir())
+        (app / "install.sh").write_text('#!/bin/sh\necho "ARGS:$*"\n')
+        (self.folder / "Helix.zip").write_bytes(b"x")
+        r = self.run_it("install", "--friends-pack")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("--from " + str(self.folder / "Helix.zip"), r.stdout)
+
+    def test_forget_sign_in_is_in_the_help_and_works_on_its_own(self):
+        r = self.run_it("--help")
+        self.assertIn("online-pack --forget-sign-in", r.stdout)
+        for script in ("install", "refresh"):
+            r = self.run_it(script, "--help")
+            self.assertIn("--forget-sign-in", r.stdout)
+        self.run_it("--version")
+        app = next((self.home / "data/helix-boot/app").iterdir())
+        (app / "helix").write_text('#!/bin/sh\necho "ARGS:$*"\n')
+        for script in ("install", "refresh"):
+            r = self.run_it(script, "--forget-sign-in")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual([line for line in r.stdout.splitlines() if line.startswith("ARGS:")],
+                             ["ARGS:online-pack --forget-sign-in"], r.stdout)
+
+    def test_menu_lists_friends_pack(self):
+        r = self.run_it(stdin="q\n")
+        self.assertIn("8)", r.stdout)
+        self.assertIn("friends pack", r.stdout)
+
+    def test_online_and_friends_pack_exclusive(self):
+        r = self.run_it("install", "--online-pack", "--friends-pack")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("cannot be combined", r.stdout + r.stderr)
+        r = self.run_it("refresh", "--online-pack", "--friends-pack")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("cannot be combined", r.stdout + r.stderr)
+
     def test_a_changed_file_is_refused(self):
         bad = self.folder / "changed.sh"
         data = bytearray(self.built.read_bytes())

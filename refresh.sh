@@ -25,6 +25,8 @@ Options:
   --skip-fetch       only sync what's already cached
   --from PACK        update from a pack made by "helix pack" instead of downloading
   --online-pack      get the latest public pack (reuse --from PACK if supplied)
+  --friends-pack     get the friends pack (asks for a sign-in; reuse --from PACK if supplied)
+  --forget-sign-in   forget the saved friends pack sign-in (then stop, unless --friends-pack)
   --verify           re-hash every file on the stick after copying (slow)
   --prune-unknown    also remove tools on the stick that this PC has no copy of
                      (by default they stay: another PC may have put them there)
@@ -34,13 +36,15 @@ Options:
 EOF
 }
 
-dry_run=0 upgrade=0 skip_fetch=0 eject=0 target='' sync_args=() from='' online_pack=0
+dry_run=0 upgrade=0 skip_fetch=0 eject=0 target='' sync_args=() from='' online_pack=0 friends_pack=0 forget_sign_in=0
 while (($#)); do
   case $1 in
     --upgrade-ventoy) upgrade=1 ;;
     --skip-fetch) skip_fetch=1 ;;
     --from) from=${2:?--from needs a pack .zip}; shift ;;
     --online-pack) online_pack=1 ;;
+    --friends-pack) friends_pack=1 ;;
+    --forget-sign-in) forget_sign_in=1 ;;
     --verify) sync_args+=(--verify) ;;
     --prune-unknown) sync_args+=(--prune-unknown) ;;
     --dry-run) dry_run=1; sync_args+=(--dry-run) ;;
@@ -53,11 +57,17 @@ while (($#)); do
 done
 
 ((dry_run && (upgrade || eject))) && die "--dry-run cannot be combined with --upgrade-ventoy or --eject"
+((online_pack && friends_pack)) && die "--online-pack and --friends-pack cannot be combined"
 ((online_pack && (skip_fetch || dry_run))) && die "--online-pack cannot be combined with --skip-fetch or --dry-run"
+((friends_pack && (skip_fetch || dry_run))) && die "--friends-pack cannot be combined with --skip-fetch or --dry-run"
 
 banner "refresh"
 [[ $EUID -ne 0 ]] || die "run this as your normal user"
 check_python
+if ((forget_sign_in)); then
+  "$HELIX" online-pack --forget-sign-in
+  ((friends_pack)) || exit 0
+fi
 [[ -n $from ]] || from=$(bundled_pack "$HERE")
 if [[ -n $from ]]; then
   [[ -f $from ]] || die "can't find the pack $from"
@@ -68,10 +78,12 @@ need findmnt util-linux
 
 # ── Find the stick ───────────────────────────────────────────────────────
 find_stick "$target"
-if ((online_pack)); then
+if ((online_pack || friends_pack)); then
+  channel=()
+  ((friends_pack == 0)) || channel=(--friends)
   base=()
   [[ -z $from ]] || base=(--base "$from")
-  from=$("$HELIX" online-pack "${base[@]}")
+  from=$("$HELIX" online-pack "${channel[@]}" "${base[@]}")
 fi
 selected_disk='' identity=''
 if ! ((dry_run)) && [[ $part == /dev/* ]] && findmnt -rn --mountpoint "$mnt" >/dev/null; then

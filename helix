@@ -8,8 +8,10 @@ generated boot menu. Standard library only (Python 3.11+).
 from __future__ import annotations
 
 import argparse
+import copy
 import datetime as dt
 import fnmatch
+import getpass
 import hashlib
 import http.client
 import html
@@ -235,6 +237,8 @@ taskexplorer testdisk-mac vorta-arm vorta-intel
 """.split())
 
 CHOICES_FILE = "tool-choices.json"      # beside local.toml: what the app's Tools window was told
+# An override that sets any of these points a shipped tool at something of your own
+OWN_KEYS = frozenset({"path", "url", "page", "repo", "project", "source"})
 
 
 def _load_choices(repo: Path) -> dict:
@@ -297,6 +301,10 @@ class Config:
 
         local = repo / "local.toml"
         overrides: dict = {}
+        # As tools.toml ships them, before local.toml: a friends pack (`helix pack --friends`)
+        # takes the project's settings, and each tool on or off as the project has it.
+        self.shipped_settings = dict(data.get("settings", {}))
+        self.manifest_on = {t.get("name"): t.get("enabled", True) for t in data.get("tool", [])}
         if local.exists() and manifest is None:
             try:
                 ldata = tomllib.loads(local.read_text(encoding="utf-8"))
@@ -318,6 +326,9 @@ class Config:
             else:
                 tools.append(tool)
         ldata_tools = [tool for tool in ldata_tools if tool.get("name") not in retired]
+        # local.toml as written, before the saved choices below: what a friends pack goes by
+        self.local_overrides = {n: dict(o) for n, o in overrides.items()}
+        self.local_tools = {t.get("name") for t in ldata_tools}
         # Saved choices are applied on top of local.toml for tools that still exist.
         known = {t.get("name"): t for t in tools}
         retired.update(RETIRED_MAC_TOOLS)
@@ -335,7 +346,7 @@ class Config:
         # Tools that are yours and not the project's: added in local.toml, or pointed somewhere of
         # your own there. A pack made to be shared (`helix pack --public`) leaves them at home.
         self.own = ({t.get("name") for t in ldata_tools}
-                    | {n for n, o in overrides.items() if set(o) & {"path", "url", "page", "repo", "project", "source"}})
+                    | {n for n, o in overrides.items() if set(o) & OWN_KEYS})
 
         self.settings = data.get("settings", {})
         self.categories = {c["id"]: c for c in data.get("category", [])}
@@ -469,9 +480,26 @@ def _is_github_api(url: str) -> bool:
             and (u.path == api.path or u.path.startswith(api.path.rstrip("/") + "/")))
 
 
-def _request(url: str, headers: dict | None = None) -> urllib.request.Request:
+# The friends pack's sign-in goes here and nowhere else (the same prefix as scripts/pack-update.py's).
+PRIVATE_PREFIX = "https://helixtech.app/files/private/"
+
+
+class SignInFailed(RescueError):
+    """The private Files folder answered 401: a wrong, changed or withdrawn sign-in."""
+
+
+def _check_sign_in_url(url: str, auth: str | None) -> None:
+    if auth is not None and not url.startswith(PRIVATE_PREFIX):
+        raise RescueError("a sign-in is only sent to the private Files folder")
+
+
+def _request(url: str, headers: dict | None = None, auth: str | None = None) -> urllib.request.Request:
+    _check_sign_in_url(url, auth)
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, **(headers or {})})
-    if os.environ.get("GITHUB_TOKEN") and _is_github_api(url):
+    if auth is not None:
+        # unredirected: urllib drops it when it follows a redirect, wherever that goes
+        req.add_unredirected_header("Authorization", auth)
+    elif os.environ.get("GITHUB_TOKEN") and _is_github_api(url):
         # unredirected: urllib doesn't pass it on if GitHub redirects elsewhere
         req.add_unredirected_header("Authorization", f"Bearer {os.environ['GITHUB_TOKEN']}")
     return req
@@ -620,7 +648,7 @@ def _sf_mirrors(url: str) -> list[tuple[str, str, bool]]:
     return [("", url, True), *((m, f"{url}{sep}use_mirror={m}", True) for m in SF_MIRRORS), ("", url, False)]
 
 
-def download(url: str, dest: Path) -> None:
+def download(url: str, dest: Path, auth: str | None = None) -> None:
     """Download to dest, resuming a previous .part file when the server allows it.
 
     Server errors (5xx), timeouts and dropped connections are retried a few
@@ -628,12 +656,16 @@ def download(url: str, dest: Path) -> None:
     stalls part-way is picked up again from where it stopped. A SourceForge
     mirror that is slow, or hasn't got the file, is left for another one, which
     carries on from the same byte; the checks after the download still apply.
+
+    auth, an Authorization value, is only sent to the private Files folder, never to a mirror
+    or a redirect. A 401 raises SignInFailed and keeps the .part file to resume from.
     """
-    places, stalls = _sf_mirrors(url), 0
+    _check_sign_in_url(url, auth)
+    places, stalls = ([("", url, False)] if auth is not None else _sf_mirrors(url)), 0
     while True:
         mirror, at, give_up_slow = places[0]
         try:
-            return _download_once(at, dest, slow=give_up_slow)
+            return _download_once(at, dest, slow=give_up_slow, auth=auth)
         except _SlowMirror as e:
             places = [p for p in places[1:] if not (p[0] and e.host.startswith(p[0]))]   # not the same one again
             warn(f"slow download mirror ({e}) — trying {places[0][0] or 'another one'}")
@@ -650,18 +682,21 @@ def download(url: str, dest: Path) -> None:
             warn(f"download mirror {mirror}: {e} — trying {places[0][0] or 'another one'}")
 
 
-def _download_once(url: str, dest: Path, slow: bool = False) -> None:
+def _download_once(url: str, dest: Path, slow: bool = False, auth: str | None = None) -> None:
     part = dest.with_name(dest.name + ".part")
     have = part.stat().st_size if part.exists() else 0
     headers = {"Range": f"bytes={have}-"} if have else {}
     for attempt, delay in enumerate((*RETRY_DELAYS, None)):
         try:
-            resp = urllib.request.urlopen(_request(url, headers), timeout=60)
+            resp = urllib.request.urlopen(_request(url, headers, auth=auth), timeout=60)
             break
         except urllib.error.HTTPError as e:
             if e.code == 416 and have:  # .part already complete
                 os.replace(part, dest)
                 return
+            if e.code == 401:           # the .part file is untouched: the next sign-in resumes it
+                e.close()
+                raise SignInFailed(f"the sign-in was not accepted (HTTP 401 from {url})") from None
             err = f"HTTP {e.code} from {url}"
             if e.code < 500:
                 raise RescueError(f"download failed: {err}") from None
@@ -1554,10 +1589,11 @@ def _icons(cfg: Config) -> set[str]:
     return {f.stem for d in dirs + [cfg.repo / "byo" / "icons"] if d.is_dir() for f in d.glob("*.png")}
 
 
-def _pack_icons(cfg: Config) -> set[str]:
-    """Icon names in any icon pack (theme/icon-packs/<id>/, byo/icon-packs/<id>/)."""
+def _pack_icons(cfg: Config, friends: bool = False) -> set[str]:
+    """Icon names in any icon pack (theme/icon-packs/<id>/, byo/icon-packs/<id>/). friends: the
+    theme's only, as a friends pack leaves byo/icon-packs/ out."""
     theme = cfg.settings.get("theme")
-    roots = ([cfg.assets / theme / "icon-packs"] if theme else []) + [cfg.repo / "byo" / "icon-packs"]
+    roots = ([cfg.assets / theme / "icon-packs"] if theme else []) + ([] if friends else [cfg.repo / "byo" / "icon-packs"])
     return {f.stem for r in roots if r.is_dir() for f in r.glob("*/*.png")}
 
 
@@ -2028,9 +2064,12 @@ def _tools_txt(cfg: Config, placed: list[dict], apps: list[tuple]) -> bytes:
     return "\r\n".join(lines).encode("utf-8")
 
 
-def _stick_extras(cfg: Config, placed: list[dict], apps: list[tuple]) -> list[tuple[str, Path | bytes]]:
+def _stick_extras(cfg: Config, placed: list[dict], apps: list[tuple],
+                  friends: bool = False) -> list[tuple[str, Path | bytes]]:
     """The small files that go with the boot images: app launcher, theme, boot menu and
-    `kind = "file"` tools such as Ventoy's wimboot plugin."""
+    `kind = "file"` tools such as Ventoy's wimboot plugin. friends: leave out your own look
+    (byo/splash.png and byo/icon-packs), keeping the icons in byo/icons/ that the packed tools
+    and the categories (cat-*) need."""
     out: list[tuple[str, Path | bytes]] = []
     for c in cfg.categories.values():   # your own folders: a note in each, and a new stick has them too
         if c.get("user"):
@@ -2076,18 +2115,22 @@ def _stick_extras(cfg: Config, placed: list[dict], apps: list[tuple]) -> list[tu
             if f.is_file() and f.suffix not in (".py", ".pyc") and "__pycache__" not in f.parts}
         mine = cfg.repo / "byo" / "icons"      # your own icons win over the theme's and a preset's
         if mine.is_dir():
-            files.update({f"mine/icons/{f.name}": f for f in sorted(mine.glob("*.png"))})
-            big = [(f.name, *wh) for f in sorted(mine.glob("*.png")) if (wh := _png_size(f)) and max(wh) > 128]
+            ours = sorted(mine.glob("*.png"))
+            if friends:                         # only those the pack's tools and categories use
+                packed = {p["name"] for p in placed} | {t["name"] for t, _, _ in apps}
+                ours = [f for f in ours if f.stem in packed or f.stem.startswith("cat-")]
+            files.update({f"mine/icons/{f.name}": f for f in ours})
+            big = [(f.name, *wh) for f in ours if (wh := _png_size(f)) and max(wh) > 128]
             if big:   # GRUB decodes each icon at full size: big ones use up its memory, later ones vanish
                 name, w, h = big[0]
                 warn(f"{len(big)} of your icons in byo/icons/ are much bigger than the 40x40 Ventoy shows "
                      f"(e.g. {name}, {w}x{h}); at boot that can stop other icons appearing. "
                      "Shrink them with: theme/build-theme.py --fit-icons")
         packs = cfg.repo / "byo" / "icon-packs"           # your own icon packs, beside the theme's
-        if packs.is_dir():
+        if packs.is_dir() and not friends:
             files.update({f"icon-packs/{f.relative_to(packs).as_posix()}": f for f in sorted(packs.glob("*/*"))
                           if f.is_file() and f.suffix in (".png", ".toml")})
-        if (cfg.repo / "byo" / "splash.png").is_file():   # your own picture before the menu
+        if (cfg.repo / "byo" / "splash.png").is_file() and not friends:   # your own picture before the menu
             files["mine/splash.png"] = cfg.repo / "byo" / "splash.png"
         splash = files.get("mine/splash.png") or files.get("splash.png")
         bar = SPLASH_BAR if "mine/splash.png" in files else _preset_meta(theme_src)["bar"]
@@ -2102,7 +2145,7 @@ def _stick_extras(cfg: Config, placed: list[dict], apps: list[tuple]) -> list[tu
         info(f"no menu icon for {', '.join(bare)}: `theme/build-theme.py --local` makes letter badges")
     # Ventoy reads UTF-8 but not \u escapes, so write non-ASCII (→, ü …) as is
     # the menu with every icon the stick could show; _apply_look keeps those its look has
-    packs = _pack_icons(cfg) if icons else set()
+    packs = _pack_icons(cfg, friends=friends) if icons else set()
     vjson = json.dumps(build_ventoy_json(cfg, placed, icons | packs), indent=2, ensure_ascii=False) + "\n"
     out.append((BASE_JSON, vjson.encode("utf-8")))
     return out
@@ -2775,23 +2818,159 @@ APP_EXE = "HelixBoot.exe"
 APP_UPDATE_FILE = "app-update.json"     # in the cache: the last look for a newer Helix Boot
 
 
-def online_pack(cfg: Config, base: str | None = None) -> Path:
+SIGN_IN_TRIES = 3     # sign-ins asked for before the friends pack gives up
+
+
+def _pack_updater():
+    """scripts/pack-update.py, loaded as a module."""
     script = REPO / "scripts" / "pack-update.py"
     spec = importlib.util.spec_from_file_location("helix_pack_update", script)
     updater = importlib.util.module_from_spec(spec)
     try:
         spec.loader.exec_module(updater)
-        return updater.prepare_public_pack(cfg.cache / "public-packs", Path(base).expanduser().resolve() if base else None,
-                                           download)
+    except OSError as e:
+        raise RescueError(f"couldn't load the pack updater: {e}") from None
+    return updater
+
+
+def friends_file() -> Path:
+    """Where the friends pack's sign-in is kept."""
+    if os.name == "nt":
+        return Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / "HelixBoot" / "friends.json"
+    xdg = os.environ.get("XDG_CONFIG_HOME", "")
+    return (Path(xdg) if os.path.isabs(xdg) else Path.home() / ".config") / "helix-boot" / "friends.json"
+
+
+def load_friends_sign_in() -> tuple[str, str] | None:
+    """The saved (user, password), or None: a missing, broken or unreadable file just means asking."""
+    try:
+        saved = json.loads(friends_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    user, password = (saved.get("user"), saved.get("password")) if isinstance(saved, dict) else (None, None)
+    if not (isinstance(user, str) and isinstance(password, str) and user and ":" not in user):
+        return None
+    return user, password
+
+
+def save_friends_sign_in(user: str, password: str) -> None:
+    """Keep the sign-in for next time, readable only by you. The file is created 0600 (never
+    written first and narrowed after) and then moved over the old one."""
+    path = friends_file()
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.unlink(missing_ok=True)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"user": user, "password": password}, f)
+            f.write("\n")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def forget_friends_sign_in() -> None:
+    try:
+        friends_file().unlink(missing_ok=True)
+    except OSError as e:
+        raise RescueError(f"couldn't forget the friends pack sign-in: {e.strerror}") from None
+
+
+def _friends_pack(cfg: Config, updater, base: Path | None, ask) -> Path:
+    """Sign in and prepare the friends pack. A refused sign-in is forgotten and asked for again;
+    a download it cut short keeps its .part file, so the next try resumes it."""
+    pair, fresh, asked = load_friends_sign_in(), False, 0
+    while True:
+        if not pair:
+            if asked == SIGN_IN_TRIES:
+                raise SignInFailed(f"the friends pack sign-in was refused {SIGN_IN_TRIES} times; "
+                                   "run this again to retry (the download resumes)")
+            asked += 1
+            pair, fresh = (ask() if ask else None), True
+            if not pair:
+                raise RescueError("the friends pack needs a sign-in")
+        try:
+            return _signed_in_pack(cfg, updater, base, pair, save=fresh)
+        except (updater.SignInNeeded, SignInFailed):
+            forget_friends_sign_in()
+            warn("the friends pack sign-in was not accepted")
+            pair = None
+
+
+def _signed_in_pack(cfg: Config, updater, base: Path | None, pair: tuple[str, str], save: bool) -> Path:
+    """One try at the friends pack with this sign-in, saving it (when asked to) once a request
+    has gone through: before a long download starts, so an interrupted one doesn't ask again."""
+    def keep() -> None:
+        nonlocal save
+        if save:
+            save = False
+            try:
+                save_friends_sign_in(*pair)
+            except OSError as e:
+                warn(f"couldn't save the friends pack sign-in: {e.strerror}")
+
+    def signed_in_download(url: str, dest: Path, auth: str | None = None) -> None:
+        keep()          # the catalog came back, so the sign-in works
+        download(url, dest, auth=auth)
+
+    path = updater.prepare_pack(cfg.cache / "friends-packs", base, signed_in_download,
+                                channel="friends", auth=updater.basic_auth(*pair))
+    keep()
+    return path
+
+
+def online_pack(cfg: Config, base: str | None = None, channel: str = "public", ask=None) -> Path:
+    """The current public or friends HelixPack in the cache. ask() -> (user, password) or None:
+    how the friends pack gets a sign-in when there is no saved one, or it was refused."""
+    updater = _pack_updater()
+    start = Path(base).expanduser().resolve() if base else None
+    try:
+        if channel == "friends":
+            return _friends_pack(cfg, updater, start, ask)
+        return updater.prepare_public_pack(cfg.cache / "public-packs", start, download)
     except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as e:
-        raise RescueError(f"couldn't prepare the public HelixPack: {e}") from None
+        raise RescueError(f"couldn't prepare the {channel} HelixPack: {e}") from None
+
+
+def _terminal_sign_in() -> tuple[str, str] | None:
+    """Ask for the friends pack sign-in on the terminal, even when stdin is a pipe. No terminal
+    at all (cron, a pipe with no session): fail at once rather than wait for input."""
+    tty = None
+    if not _isatty(sys.stdin):
+        try:
+            if os.name == "nt":
+                raise OSError("no console")
+            tty = open("/dev/tty", "r+b", buffering=0)
+        except OSError:
+            raise RescueError("the friends pack needs a sign-in: run this in a terminal") from None
+    try:
+        if tty:
+            tty.write(b"The friends pack needs a sign-in.\nUser name: ")
+            user = tty.readline().decode("utf-8", "replace")
+        else:
+            print("The friends pack needs a sign-in.", file=sys.stderr)
+            user = input("User name: ")
+        user = user.strip()
+        return (user, getpass.getpass("Password: ")) if user else None
+    except EOFError:
+        return None
+    finally:
+        if tty:
+            tty.close()
 
 
 def cmd_online_pack(cfg: Config, args) -> int:
     # Shell installers capture the resulting pathname while leaving progress visible.
     import contextlib
     with contextlib.redirect_stdout(sys.stderr):
-        path = online_pack(cfg, args.base)
+        if args.forget_sign_in:
+            forget_friends_sign_in()
+            ok("Forgot the friends pack sign-in.")
+            if not args.friends:
+                return 0
+        path = online_pack(cfg, args.base, "friends" if args.friends else "public", ask=_terminal_sign_in)
     print(path)
     return 0
 
@@ -3033,8 +3212,44 @@ def _shareable(cfg: Config, tool: dict, entry: dict) -> str:
         return "changed"
 
 
+def _friends_tools(cfg: Config) -> tuple[list[dict], list[str]]:
+    """What a friends pack carries: your tools as local.toml has them, the rest as tools.toml
+    ships them, with the Tools window's choices ignored. Also the titles of tools that are on
+    but whose files sit outside your folder, which the pack leaves out."""
+    tools, outside = [], []
+    for t in cfg.tools:
+        name = t["name"]
+        if name in cfg.local_tools or set(cfg.local_overrides.get(name, {})) & OWN_KEYS:
+            on, yours = cfg.shipped_on.get(name, True), True     # (local.toml's `enabled`, else tools.toml's)
+        else:
+            on, yours = cfg.manifest_on.get(name, True), False   # an override of `enabled` alone is your choice
+        if not on:
+            continue
+        if yours and t["source"] == "local" and t.get("path"):   # (other sources' `path` is a folder upstream)
+            if not (cfg.repo / Path(t["path"]).expanduser()).resolve().is_relative_to(cfg.repo.resolve()):
+                outside.append(t["title"])
+                continue
+        tools.append({**t, "enabled": True})
+    return tools, outside
+
+
 def cmd_pack(cfg: Config, args) -> int:
     public = bool(getattr(args, "public", False))
+    friends = bool(getattr(args, "friends", False))
+    if friends:
+        # Your tools, set up the way the project ships them: no "off" list (unpacking removes
+        # nothing from a friend's stick), the shipped settings and look, not yours. A copy, so
+        # the caller's configuration stays as it was.
+        cfg = copy.copy(cfg)
+        cfg.tools, outside = _friends_tools(cfg)
+        if outside:
+            warn(f"left out of the friends pack, because their files are outside this folder: {', '.join(outside)}")
+        cfg.switched_off = set()
+        cfg.settings = dict(cfg.shipped_settings)
+        cfg.iso_root = cfg.settings.get("iso_root", "ISO")
+        cfg.apps_root = cfg.settings.get("apps_root", "Apps")
+        info("A friends pack: your tools, with the settings the project ships. Your splash, icon packs, "
+             "settings and the tools you switched off stay at home.")
     if public:
         # Only what anyone can download, as the project ships it. So that nothing of yours can get
         # in by any road, the pack is planned by a configuration that has never seen your folder:
@@ -3071,8 +3286,8 @@ def cmd_pack(cfg: Config, args) -> int:
         warn(f"{m}: not fetched yet — run `helix fetch` (leaving it out of the pack)")
     if not placed:
         raise RescueError("nothing to pack yet — run `helix fetch` first")
-    out = Path(args.output or f"helix-boot-{__version__}-{dt.date.today().isoformat()}{'-public' if public else ''}.zip"
-               ).expanduser().resolve()
+    kind = "-public" if public else "-friends" if friends else ""
+    out = Path(args.output or f"helix-boot-{__version__}-{dt.date.today().isoformat()}{kind}.zip").expanduser().resolve()
     if out.suffix.lower() != ".zip":
         raise RescueError(f"{out.name}: a pack must end in .zip")
 
@@ -3155,7 +3370,7 @@ def cmd_pack(cfg: Config, args) -> int:
                                 shutil.copyfileobj(s, d, 8 << 20)
                 else:
                     _zip_file(zf, src, f"{base}/{src.name}")
-            extras = _stick_extras(cfg, placed, apps)
+            extras = _stick_extras(cfg, placed, apps, friends=friends)
             for rel, data in extras:
                 if isinstance(data, bytes):
                     zf.writestr(f"stick/{rel}", data, zipfile.ZIP_DEFLATED)
@@ -3183,9 +3398,13 @@ def cmd_pack(cfg: Config, args) -> int:
             if public:
                 readme = readme.replace("including your own tools. Keep it private.",
                                         "with the tools the project bundles for sharing.")
+            elif friends:
+                readme = readme.replace("including your own tools. Keep it private.",
+                                        "with my tools, set up the way the project ships them. "
+                                        "Don't share it beyond the people it was made for.")
             zf.writestr("installer/README.txt", readme, zipfile.ZIP_DEFLATED)
             zf.writestr(PACK_META, json.dumps({
-                "format": PACK_FORMAT, "helix": __version__, "public": public,
+                "format": PACK_FORMAT, "helix": __version__, "public": public, "friends": friends,
                 "created": dt.datetime.now().isoformat(timespec="seconds"),
                 "iso_root": cfg.iso_root, "apps_root": cfg.apps_root, "isos": isos,
                 "apps": {t["name"]: e["version"] for t, e, _ in apps},
@@ -3209,6 +3428,7 @@ def cmd_pack(cfg: Config, args) -> int:
         ok(f"In pieces, to upload or send: {folder} ({len(list(folder.glob('*.part*')))} pieces, a checksum, "
            "a README and a script that puts them together)")
     info("The public pack is ready to share. To use it here:" if public else
+         "It holds your own tools, so share it only with the people it was made for. To use it here:" if friends else
          "It holds your own tools as well, so keep it somewhere private. To use it here:")
     info(f"  new stick:      ./install.sh --from {out}")
     info(f"  existing stick: ./refresh.sh --from {out}")
@@ -5021,8 +5241,12 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("pack", help="put the whole stick (and Ventoy) into one .zip for offline use")
     p.add_argument("output", nargs="?", help="where to write it (default: helix-boot-<version>-<date>.zip here)")
-    p.add_argument("--public", action="store_true",
-                   help="make a shareable pack without personal builds or publisher-only tools")
+    which = p.add_mutually_exclusive_group()
+    which.add_argument("--public", action="store_true",
+                       help="make a shareable pack without personal builds or publisher-only tools")
+    which.add_argument("--friends", action="store_true",
+                       help="make a pack of your tools with the settings the project ships, to share with "
+                            "friends: no switched-off list, settings, splash or icon packs of yours")
     p.add_argument("--split", type=float, nargs="?", const=2.0, metavar="GiB",
                    help="also cut the pack into pieces of this size (2 if not said) in a folder beside it, "
                         "with a checksum, a README and a script that joins them: for uploading or sending")
@@ -5030,8 +5254,12 @@ def main(argv: list[str] | None = None) -> int:
                    help=f"fail, and write nothing, if the released {APP_EXE} is older than this Helix Boot")
     p.set_defaults(fn=cmd_pack)
 
-    p = sub.add_parser("online-pack", help="download or incrementally update the public HelixPack")
+    p = sub.add_parser("online-pack", help="download or incrementally update the public (or friends) HelixPack")
     p.add_argument("--base", metavar="PACK", help="reuse files from this existing pack or Helix.zip wrapper")
+    p.add_argument("--friends", action="store_true",
+                   help="the friends pack instead: asks for a sign-in the first time and remembers it")
+    p.add_argument("--forget-sign-in", action="store_true",
+                   help="forget the saved friends pack sign-in (on its own: just that)")
     p.set_defaults(fn=cmd_online_pack)
 
     p = sub.add_parser("unpack", help="fill a mounted Ventoy stick from a pack")

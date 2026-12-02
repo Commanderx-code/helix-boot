@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Build or apply a HelixPack update using an existing pack as the source of unchanged files."""
 import argparse
+from base64 import b64encode
 from bisect import bisect_right
 from collections import defaultdict
 from contextlib import contextmanager
+from getpass import getpass
 from hashlib import file_digest, sha256
 import json
 import os
@@ -13,16 +15,28 @@ import struct
 import sys
 import tempfile
 from urllib.parse import urljoin
-from urllib.request import HTTPRedirectHandler, build_opener
+from urllib.error import HTTPError
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 
 FEED = "https://helixtech.app/files/downloads/pack-updates/latest.json"
+FRIENDS_FEED = "https://helixtech.app/files/private/pack-updates/latest.json"
+PRIVATE_PREFIX = "https://helixtech.app/files/private/"
+DATE_NAME = r"helix-boot-[0-9]+\.[0-9]+\.[0-9]+-[0-9]{4}-[0-9]{2}-[0-9]{2}"
+CHANNELS = {
+    "public": {"feed": FEED, "flag": "public", "name": DATE_NAME + r"-public\.zip"},
+    "friends": {"feed": FRIENDS_FEED, "flag": "friends", "name": DATE_NAME + r"-friends\.zip"},
+}
 PACK_META = "helix-boot-pack.json"
 UPDATE_META = "helix-pack-update.json"
 BLOCK = 8 << 20
 
 
 class UpdateError(ValueError):
+    pass
+
+
+class SignInNeeded(UpdateError):
     pass
 
 
@@ -33,10 +47,33 @@ class HttpsRedirects(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def open_https(url):
+def check_sign_in_url(url, auth):
+    """A sign-in goes only to the private Files folder, never anywhere else."""
+    if auth is not None and not (isinstance(url, str) and url.startswith(PRIVATE_PREFIX)):
+        raise UpdateError("a sign-in is only sent to the private Files folder")
+
+
+def basic_auth(user, password):
+    if ":" in user:
+        raise UpdateError("a user name cannot contain a colon")
+    return "Basic " + b64encode(f"{user}:{password}".encode()).decode("ascii")
+
+
+def open_https(url, auth=None):
     if not isinstance(url, str) or not url.startswith("https://"):
         raise UpdateError("update downloads must use HTTPS")
-    return build_opener(HttpsRedirects()).open(url, timeout=45)
+    check_sign_in_url(url, auth)
+    request = Request(url)
+    if auth is not None:
+        # An unredirected header stays on this request: urllib drops it when it follows a redirect.
+        request.add_unredirected_header("Authorization", auth)
+    try:
+        return build_opener(HttpsRedirects()).open(request, timeout=45)
+    except HTTPError as error:
+        if error.code == 401:
+            error.close()
+            raise SignInNeeded("the private Files folder did not accept the sign-in") from None
+        raise
 
 
 class StoredParts:
@@ -158,8 +195,9 @@ def build(args):
     sources = json.loads(args.sources.read_text(encoding="utf-8")) if args.sources else {}
     with open_pack(args.base) as old, open_pack(args.target) as target, staged_output(args.output) as staged:
         target_meta = target.read(PACK_META)
-        if args.catalog and json.loads(target_meta).get("public") is not True:
-            raise UpdateError("a Files-page catalog requires a target made with helix pack --public")
+        if args.catalog and json.loads(target_meta).get(CHANNELS[args.channel]["flag"]) is not True:
+            raise UpdateError(f"a {args.channel} Files-page catalog requires a target made with "
+                              f"helix pack --{args.channel}")
         index = defaultdict(list)
         for item in old.infolist():
             if not item.is_dir():
@@ -209,12 +247,12 @@ def build(args):
 
 
 @contextmanager
-def open_update(source, base, catalog=None, fetch=None):
+def open_update(source, base, catalog=None, fetch=None, auth=None):
     if not source.startswith("https://"):
         with ZipFile(source) as delta:
             yield delta
         return
-    catalog = read_catalog(source) if catalog is None else catalog
+    catalog = read_catalog(source, auth) if catalog is None else catalog
     if catalog["target"] == base:
         yield None
         return
@@ -227,15 +265,15 @@ def open_update(source, base, catalog=None, fetch=None):
             yield delta
         return
     with tempfile.TemporaryFile() as local:
-        with open_https(urljoin(source, filename)) as response:
+        with open_https(urljoin(source, filename), auth) as response:
             copy_checked(response, local, data["size"], data["sha256"])
         local.seek(0)
         with ZipFile(local) as delta:
             yield delta
 
 
-def read_catalog(source):
-    with open_https(source) as response:
+def read_catalog(source, auth=None):
+    with open_https(source, auth) as response:
         catalog = json.loads(response.read(65536))
     if catalog["version"] != 1 or not re.fullmatch(r"[0-9a-f]{64}", catalog["target"]):
         raise UpdateError("unsupported Files catalog")
@@ -251,16 +289,72 @@ def catalog_file(data):
     return name
 
 
-def pack_id(path, public=False):
+def pack_id(path, channel=None, public=False):
+    """Hash a pack's metadata. With a channel, also require that channel's metadata flag."""
     with open_pack(path) as archive:
         metadata = archive.read(PACK_META)
-    if public and json.loads(metadata).get("public") is not True:
-        raise UpdateError("the Files catalog did not supply a public HelixPack")
+    channel = "public" if public else channel
+    if channel is not None and json.loads(metadata).get(CHANNELS[channel]["flag"]) is not True:
+        raise UpdateError(f"the Files catalog did not supply a {channel} HelixPack")
     return sha256(metadata).hexdigest()
+
+
+def sidecar(path):
+    return path.with_name(path.name + ".verified")
+
+
+def remember_digest(path, digest, target=None):
+    stat = path.stat()
+    record = {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns, "sha256": digest}
+    if target is not None:
+        record["target"] = target
+    sidecar(path).write_text(json.dumps(record), encoding="utf-8")
+
+
+def fresh_sidecar(path):
+    """The <zip>.verified record, while the file's size and mtime_ns still match it."""
+    stat = path.stat()
+    try:
+        saved = json.loads(sidecar(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if isinstance(saved, dict) and saved.get("size") == stat.st_size and saved.get("mtime_ns") == stat.st_mtime_ns:
+        return saved
+    return None
+
+
+def verified_current(path, full, remember=True):
+    """True when the whole file is the catalog's full pack. Unchanged files reuse the hash in <zip>.verified."""
+    if not full or path.stat().st_size != full["size"]:
+        return False
+    saved = fresh_sidecar(path) if remember else None
+    if saved is not None:
+        digest = saved.get("sha256")
+    else:
+        with path.open("rb") as stream:
+            digest = file_digest(stream, "sha256").hexdigest()
+        if remember:
+            remember_digest(path, digest)
+    return digest == full["sha256"]
+
+
+def built_current(path, target, channel):
+    """True for a pack this updater built from a verified delta and that is unchanged since."""
+    saved = fresh_sidecar(path)
+    return saved is not None and saved.get("target") == target and pack_id(path, channel) == target
 
 
 def prepare_public_pack(cache, base, download, source=FEED):
     """Reuse the current public pack, apply a matching delta, or download the full pack."""
+    return prepare_pack(cache, base, download, source=source)
+
+
+def prepare_pack(cache, base, download, channel="public", auth=None, source=None):
+    """Reuse the channel's current pack, apply a matching delta, or download the full pack."""
+    if channel not in CHANNELS:
+        raise UpdateError(f"unknown pack channel: {channel}")
+    if channel == "public" and auth is not None:
+        raise UpdateError("the public pack takes no sign-in")
     cache.mkdir(parents=True, exist_ok=True)
     # The resumable downloader shares .part files across retries. One process at a time may use them.
     with (cache / ".lock").open("a+b") as lock:
@@ -273,35 +367,46 @@ def prepare_public_pack(cache, base, download, source=FEED):
                 import fcntl
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as error:
-            raise UpdateError("another Helix Boot process is preparing a public pack") from error
-        return _prepare_public_pack(cache, base, download, source)
+            raise UpdateError(f"another Helix Boot process is preparing a {channel} pack") from error
+        return _prepare_pack(cache, base, download, channel, auth, source or CHANNELS[channel]["feed"])
 
 
-def _prepare_public_pack(cache, base, download, source):
-    catalog = read_catalog(source)
+def _prepare_pack(cache, base, download, channel, auth, source):
+    catalog = read_catalog(source, auth)
     target = catalog["target"]
-    ready = cache / f"helix-boot-public-{target[:16]}.zip"
-    candidates = [base] if base is not None else sorted(cache.glob("helix-boot-public-*.zip"), reverse=True)
+    full = catalog.get("full")
+    ready = cache / f"helix-boot-{channel}-{target[:16]}.zip"
+    candidates = [base] if base is not None else sorted(cache.glob(f"helix-boot-{channel}-*.zip"), reverse=True)
     updates = {item["base"]: item for item in catalog["updates"]}
     start = None
     for path in (ready, *candidates):
         if path and path.is_file():
             try:
-                found = pack_id(path)
-                if found == target:
+                # Matching metadata is not enough to call a pack current: its installer/ files could differ.
+                # Only files in the cache keep a <zip>.verified, so nothing beside a supplied pack can vouch for it.
+                in_cache = path.parent == cache
+                if (verified_current(path, full, remember=in_cache) and pack_id(path, channel) == target) or (
+                        in_cache and built_current(path, target, channel)):
                     return path
-                if found in updates and start is None:
+                found = pack_id(path)
+                # A pack with the target's metadata is no starting point: apply would call it current unchecked.
+                if found in updates and found != target and start is None:
                     base, start = path, found
-            except (OSError, ValueError, KeyError, BadZipFile):
+            except (OSError, ValueError, KeyError, TypeError, BadZipFile):
                 pass  # An older or incomplete ZIP may still be replaced by a verified download.
     ready.unlink(missing_ok=True)
+    sidecar(ready).unlink(missing_ok=True)
 
     def fetch(url, record):
         name = catalog_file(record)
         saved = cache / f"{record['sha256']}-{name}"
         if not saved.is_file():
             print(f"Downloading {name} ({record['size'] / (1 << 30):.2f} GiB)", flush=True)
-            download(url, saved)
+            if channel == "public":
+                download(url, saved)
+            else:
+                check_sign_in_url(url, auth)
+                download(url, saved, auth=auth)
         with saved.open("rb") as stream:
             if saved.stat().st_size == record["size"] and file_digest(stream, "sha256").hexdigest() == record["sha256"]:
                 return saved
@@ -313,19 +418,25 @@ def _prepare_public_pack(cache, base, download, source):
                        catalog=catalog, fetch=fetch)
         item = updates[start]
         (cache / f"{item['sha256']}-{catalog_file(item)}").unlink(missing_ok=True)
+        if result != ready:
+            raise UpdateError("the update did not build the pack the Files catalog names")
+        # apply checked every member against the delta and the metadata against the catalog target.
+        # It is not byte-identical to the full pack, so the sidecar names the target it was built for.
+        with ready.open("rb") as stream:
+            remember_digest(ready, file_digest(stream, "sha256").hexdigest(), target)
         return result
 
-    full = catalog.get("full")
     if full is None:
         raise UpdateError("the Files page has no full pack available. Choose a supported existing pack "
                           "or fetch the tools online")
     name = catalog_file(full)
-    if not re.fullmatch(r"helix-boot-[0-9]+\.[0-9]+\.[0-9]+-[0-9]{4}-[0-9]{2}-[0-9]{2}-public\.zip", name):
+    if not re.fullmatch(CHANNELS[channel]["name"], name):
         raise UpdateError("invalid full pack name in the Files catalog")
     staged = fetch(urljoin(source, "../" + name), full)
-    if pack_id(staged, public=True) != target:
+    if pack_id(staged, channel) != target:
         raise UpdateError("the full pack does not match the Files catalog target")
     os.replace(staged, ready)
+    remember_digest(ready, full["sha256"])
     return ready
 
 
@@ -349,9 +460,9 @@ def member_source(entry, old, delta, media):
             raise UpdateError(f"unknown member source: {entry['kind']}")
 
 
-def apply(args, catalog=None, fetch=None):
+def apply(args, catalog=None, fetch=None, auth=None):
     with open_pack(args.base) as old, open_update(
-        args.update, sha256(old.read(PACK_META)).hexdigest(), catalog, fetch
+        args.update, sha256(old.read(PACK_META)).hexdigest(), catalog, fetch, auth
     ) as delta:
         if delta is None:
             print(f"{args.base} is already current")
@@ -392,10 +503,25 @@ def apply(args, catalog=None, fetch=None):
                     with member_source(entry, old, delta, media) as source, result.open(
                             info, "w", force_zip64=True) as dest:
                         copy_checked(source, dest, entry["size"], entry["sha256"])
+                except SignInNeeded:
+                    raise
                 except (OSError, ValueError, KeyError, BadZipFile) as error:
                     raise UpdateError(f"{entry['name']}: {error}") from None
     print(f"Verified and wrote {output}")
     return output
+
+
+def apply_command(args):
+    if not args.friends:
+        return apply(args)
+    args.update = FRIENDS_FEED
+    print("Sign in to download the friends pack.", file=sys.stderr)
+    try:
+        user = input("User name: ").strip()
+        password = getpass("Password: ")
+    except (EOFError, OSError):
+        raise UpdateError("the friends pack needs a sign-in: run this in a terminal") from None
+    return apply(args, auth=basic_auth(user, password))
 
 
 def main():
@@ -407,13 +533,17 @@ def main():
     make.add_argument("output", type=Path)
     make.add_argument("--sources", type=Path, help="JSON mapping changed pack members to HTTPS URLs or supplied media paths")
     make.add_argument("--catalog", type=Path, help="write a catalog pointing to this update ZIP")
+    make.add_argument("--channel", choices=CHANNELS, default="public",
+                      help="the Files catalog this update is for (default: public)")
     make.set_defaults(run=build)
     update = commands.add_parser("apply", help="build a new pack from a Files catalog or a local update ZIP")
     update.add_argument("base", type=Path, help="existing pack or Helix.zip wrapper")
-    update.add_argument("--update", default=FEED, help="HTTPS catalog URL or a local update ZIP")
+    feed = update.add_mutually_exclusive_group()
+    feed.add_argument("--update", default=FEED, help="HTTPS catalog URL or a local update ZIP")
+    feed.add_argument("--friends", action="store_true", help="use the friends pack catalog, which asks for a sign-in")
     update.add_argument("--output", type=Path)
     update.add_argument("--media-dir", type=Path, help="directory containing the supplied byo/ and pe/out/ trees")
-    update.set_defaults(run=apply)
+    update.set_defaults(run=apply_command)
     args = parser.parse_args()
     try:
         args.run(args)

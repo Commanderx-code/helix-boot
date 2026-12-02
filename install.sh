@@ -30,12 +30,14 @@ Options:
                      back (slow). A failing or fake stick is found now, not later
   --from PACK        use a pack made by "helix pack" instead of downloading
   --online-pack      get the latest public pack (reuse --from PACK if supplied)
+  --friends-pack     get the friends pack (asks for a sign-in; reuse --from PACK if supplied)
+  --forget-sign-in   forget the saved friends pack sign-in (then stop, unless --friends-pack)
   --list             just list USB sticks and exit
   -h, --help         this help
 EOF
 }
 
-gpt=1 secure=1 reserve='' skip_fetch=0 dev='' list_only=0 from='' test=0 online_pack=0
+gpt=1 secure=1 reserve='' skip_fetch=0 dev='' list_only=0 from='' test=0 online_pack=0 friends_pack=0 forget_sign_in=0
 
 show_sticks() {
   local i p s m
@@ -53,6 +55,8 @@ while (($#)); do
     --test) test=1 ;;
     --from) from=${2:?--from needs a pack .zip}; shift ;;
     --online-pack) online_pack=1 ;;
+    --friends-pack) friends_pack=1 ;;
+    --forget-sign-in) forget_sign_in=1 ;;
     --list) list_only=1 ;;
     -h|--help) usage; exit 0 ;;
     /dev/*) dev=$1 ;;
@@ -61,8 +65,13 @@ while (($#)); do
   shift
 done
 
+((online_pack && friends_pack)) && die "--online-pack and --friends-pack cannot be combined"
 ((list_only)) || banner "install"
 check_python
+if ((forget_sign_in)); then
+  "$HELIX" online-pack --forget-sign-in
+  ((friends_pack)) || exit 0
+fi
 [[ -n $from ]] || from=$(bundled_pack "$HERE")
 need lsblk util-linux
 need findmnt util-linux
@@ -75,12 +84,23 @@ fi
 need sudo
 ((gpt)) && need parted  # Ventoy can only make GPT sticks with parted
 
+# ── 0. Check the disks before any big download ──────────────────────────
+mapfile -t sticks < <(usb_disks)
+protected_list=$(system_disks) || die "cannot determine the system disks; refusing to install"
+mapfile -t protected <<< "$protected_list"
+# Needs a stick before any pack download (--online-pack and --friends-pack).
+if [[ -z $dev ]]; then
+  ((${#sticks[@]})) || die "no USB sticks found. Plug one in, or pass the device path."
+fi
+
 # ── 1. Download + verify everything first ────────────────────────────────
-if ((online_pack)); then
-  ((skip_fetch == 0)) || die "--online-pack cannot be combined with --skip-fetch"
+if ((online_pack || friends_pack)); then
+  option=--online-pack channel=()
+  if ((friends_pack)); then option=--friends-pack channel=(--friends); fi
+  ((skip_fetch == 0)) || die "$option cannot be combined with --skip-fetch"
   base=()
   [[ -z $from ]] || base=(--base "$from")
-  from=$("$HELIX" online-pack "${base[@]}")
+  from=$("$HELIX" online-pack "${channel[@]}" "${base[@]}")
 fi
 if [[ -n $from ]]; then
   [[ -f $from ]] || die "can't find the pack $from"
@@ -98,10 +118,8 @@ fi
 if [[ -n $from ]]; then vdir=$("$HELIX" ventoy-path --from "$from"); else vdir=$("$HELIX" ventoy-path); fi
 
 # ── 2. Pick the stick ────────────────────────────────────────────────────
+# Listed again: the download can take hours, and sticks come and go meanwhile.
 mapfile -t sticks < <(usb_disks)
-protected_list=$(system_disks) || die "cannot determine the system disks; refusing to install"
-mapfile -t protected <<< "$protected_list"
-
 if [[ -z $dev ]]; then
   ((${#sticks[@]})) || die "no USB sticks found. Plug one in, or pass the device path."
   section "USB sticks"

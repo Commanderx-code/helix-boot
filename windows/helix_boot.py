@@ -42,9 +42,11 @@ from pathlib import Path
 import concurrent.futures  # noqa: F401
 import bisect  # noqa: F401
 import contextlib  # noqa: F401
+import copy  # noqa: F401
 import ctypes  # noqa: F401
 import email.utils  # noqa: F401
 import fnmatch  # noqa: F401
+import getpass  # noqa: F401
 import hashlib  # noqa: F401
 import html  # noqa: F401
 import http.client  # noqa: F401
@@ -829,6 +831,79 @@ def set_icon(root) -> None:
         root._helix_icon = icon         # Tk drops an image nothing refers to
 
 
+def choose_online_pack(parent, base: str | None) -> tuple[str, str | None] | None:
+    """Which pack to download: ("friends" or "public", a starting ZIP or None). None: cancelled."""
+    from tkinter import filedialog, messagebox
+    friends = messagebox.askyesnocancel(
+        APP, "Get the friends pack?\n\nYes: the friends pack (needs the sign-in I gave you).\nNo: the public pack.")
+    if friends is None:
+        return None
+    channel = "friends" if friends else "public"
+    if base is None:
+        choice = messagebox.askyesnocancel(
+            APP, f"Reuse an existing HelixPack ZIP? Choose No to download the full {channel} pack."
+        )
+        if choice is None:
+            return None
+        if choice:
+            base = filedialog.askopenfilename(parent=parent, title="Choose a starting HelixPack ZIP",
+                                              filetypes=[("HelixPack ZIP", "*.zip")])
+            if not base:
+                return None
+    return channel, base
+
+
+def ask_sign_in(parent) -> tuple[str, str] | None:
+    """The friends pack sign-in, asked in two dialogs (the password masked). None: cancelled.
+    Tk dialogs belong to the main thread; a worker goes through `sign_in_from_worker`."""
+    from tkinter import simpledialog
+    user = simpledialog.askstring(APP, "User name", parent=parent)
+    if not user or not user.strip():
+        return None
+    password = simpledialog.askstring(APP, "Password", parent=parent, show="•")
+    if password is None:
+        return None
+    return user.strip(), password
+
+
+def answer_sign_in(parent, reply: queue.Queue) -> None:
+    """Ask for the sign-in for a waiting worker. It always gets an answer: a dialog that fails
+    counts as cancelled, so the worker never waits forever."""
+    ans = None
+    try:
+        ans = ask_sign_in(parent)
+    except Exception as e:
+        print(f"Couldn't show the sign-in dialog: {e}")
+    finally:
+        reply.put(ans)
+
+
+def dialog_sign_in() -> tuple[str, str] | None:
+    """The friends pack sign-in for the command line. The app is built without a console, so
+    there is no terminal to ask on: it shows the window's sign-in dialogs on a hidden root."""
+    import tkinter as tk
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        return ask_sign_in(root)
+    finally:
+        root.destroy()
+
+
+def sign_in_from_worker(q: queue.Queue):
+    """An `ask` for cr.online_pack that runs on a worker thread: it has the main thread (which
+    drains q) show the dialogs, and waits for the answer."""
+    def ask() -> tuple[str, str] | None:
+        reply: queue.Queue = queue.Queue()
+        q.put(("signin", reply))
+        return reply.get()
+    return ask
+
+
+def get_online_pack(base: str | None, channel: str, ask) -> Path:
+    return cr.online_pack(config(), base, channel=channel, ask=ask)
+
+
 def gui(selftest: bool = False) -> int:
     import tkinter as tk
     from tkinter import filedialog, messagebox, simpledialog, ttk
@@ -1164,21 +1239,13 @@ def gui(selftest: bool = False) -> int:
             work(lambda progress: self_update(progress), done=lambda text: text)
 
     def do_online_pack():
-        base = pack_path.get() or None
-        if base is None:
-            choice = messagebox.askyesnocancel(
-                APP, "Reuse an existing HelixPack ZIP? Choose No to download the full public pack."
-            )
-            if choice is None:
-                return
-            if choice:
-                base = filedialog.askopenfilename(parent=root, title="Choose a starting HelixPack ZIP",
-                                                  filetypes=[("HelixPack ZIP", "*.zip")])
-                if not base:
-                    return
+        picked = choose_online_pack(root, pack_path.get() or None)
+        if picked is None:
+            return
+        channel, base = picked
 
         def get_pack(progress):
-            path = cr.online_pack(config(), base)
+            path = get_online_pack(base, channel, sign_in_from_worker(q))
             q.put(("pack", path))
             return f"HelixPack is ready at {path}. Choose Install or Update stick to use it."
 
@@ -1222,6 +1289,7 @@ def gui(selftest: bool = False) -> int:
             messagebox.showinfo(APP, str(path))
 
     def pump():
+        again = True                    # whatever goes wrong below, keep draining the queue
         try:
             while True:
                 item = q.get_nowait()
@@ -1261,6 +1329,12 @@ def gui(selftest: bool = False) -> int:
                     bar.config(mode="indeterminate")
                     bar_text("Working…")
                     bar.start(12)
+                elif item[0] == "signin":
+                    bar.stop()
+                    answer_sign_in(root, item[1])
+                    bar.config(mode="indeterminate")
+                    bar_text("Working…")
+                    bar.start(12)
                 elif item[0] == "ask":
                     item[1].put(messagebox.askyesno(APP, "Some tools failed to download (see the log).\n"
                                                          "Continue with what was fetched?"))
@@ -1280,10 +1354,13 @@ def gui(selftest: bool = False) -> int:
                         if messagebox.askyesno(APP, "Start the new version now? (This window closes.)"):
                             start_again()
                             root.destroy()
+                            again = False
                             return
         except queue.Empty:
             pass
-        root.after(100, pump)
+        finally:
+            if again:
+                root.after(100, pump)
 
     b_refresh.config(command=refresh)
     b_log.config(command=toggle_log)
@@ -1701,7 +1778,11 @@ def cli(argv: list[str]) -> int:
     ap.add_argument("--update", type=int, metavar="DISK", help="refresh the stick on DISK in place")
     ap.add_argument("--sync-to", metavar="DIR", help="copy the cached tools into a folder (with --init for a new one)")
     ap.add_argument("--pack", metavar="ZIP", help="with --install / --update / --unpack-to: use this pack, offline")
-    ap.add_argument("--online-pack", action="store_true", help="get the public pack, reusing --pack ZIP when supplied")
+    which = ap.add_mutually_exclusive_group()
+    which.add_argument("--online-pack", action="store_true", help="get the public pack, reusing --pack ZIP when supplied")
+    which.add_argument("--friends-pack", action="store_true",
+                       help="get the friends pack (asks for the sign-in), reusing --pack ZIP when supplied")
+    ap.add_argument("--forget-sign-in", action="store_true", help="forget the saved friends pack sign-in")
     ap.add_argument("--unpack-to", metavar="DIR", help="fill a folder from --pack (with --init for a new one)")
     ap.add_argument("--init", action="store_true")
     ap.add_argument("--look", metavar="DRIVE", help="open the Look window for a stick (e.g. E:\\); with the "
@@ -1763,10 +1844,16 @@ def cli(argv: list[str]) -> int:
         if a.self_update:
             print(self_update())
             return 0
-        if a.online_pack:
+        if a.forget_sign_in:
+            cr.forget_friends_sign_in()
+            print("Forgot the friends pack sign-in.")
+            if not a.friends_pack:
+                return 0
+        if a.online_pack or a.friends_pack:
             if a.install is not None and not a.yes:
                 raise RescueError("--install erases the disk; add --yes to confirm")
-            a.pack = str(cr.online_pack(config(), a.pack))
+            a.pack = str(cr.online_pack(config(), a.pack, channel="friends" if a.friends_pack else "public",
+                                        ask=dialog_sign_in))
             if a.install is None and a.update is None and not a.unpack_to:
                 print(a.pack)
                 return 0

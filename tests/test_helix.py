@@ -20,6 +20,8 @@ import threading
 import sys
 import unittest
 import unittest.mock
+import urllib.error
+import urllib.request
 import zipfile
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -2757,6 +2759,257 @@ path = "byo/Legacy.zip"
         self.assertLess(cr._numbers("0.6.14"), cr._numbers("0.7.0"))
 
 
+FRIENDS_SHIPPED = """
+[[tool]]
+name = "produkey"
+title = "ProduKey"
+kind = "app"
+source = "url"
+url = "{base}/web/produkey.zip"
+entry = "ProduKey.exe"
+checksum = ["tofu"]
+enabled = false
+
+[[tool]]
+name = "windows11"
+title = "Windows 11 Setup"
+kind = "iso"
+category = "windows-pe"
+source = "local"
+byo = true
+path = "byo/windows11.iso"
+
+[[tool]]
+name = "memtest86"
+title = "PassMark MemTest86 Free"
+kind = "iso"
+category = "diagnostics"
+source = "local"
+byo = true
+path = "byo/memtest86.img"
+
+[[tool]]
+name = "kaspersky-rd"
+redistribute = false
+title = "Kaspersky Rescue Disk"
+kind = "iso"
+category = "rescue"
+enabled = false
+source = "url"
+url = "{base}/web/krd.iso"
+checksum = ["tofu"]
+"""
+
+FRIENDS_LOCAL = """
+[settings]
+theme = "theme-night"
+
+[overrides.produkey]
+enabled = true
+
+[overrides.windows11]
+enabled = false
+path = "{elsewhere}/Win11.iso"
+
+[overrides.memtest86]
+path = "byo/memtest86-pro.iso"
+
+[overrides.kaspersky-rd]
+enabled = true
+source = "local"
+path = "byo/krd.iso"
+
+[[tool]]
+name = "r-studio"
+title = "R-Studio"
+kind = "iso"
+category = "rescue"
+source = "local"
+byo = true
+path = "byo/r-studio.iso"
+
+[[tool]]
+name = "malwarebytes"
+title = "Malwarebytes"
+kind = "iso"
+category = "rescue"
+source = "local"
+byo = true
+path = "byo/malwarebytes.iso"
+enabled = false
+
+[[tool]]
+name = "far"
+title = "Far Manager"
+kind = "iso"
+category = "rescue"
+source = "local"
+path = "{elsewhere}/far.iso"
+"""
+
+
+class FriendsPackTests(Base):
+    """`helix pack --friends`: my tools, but with the settings and look the project ships."""
+
+    def setUp(self):
+        super().setUp()
+        manifest = (self.repo / "tools.toml").read_text().replace("[settings]\n", '[settings]\ntheme = "theme"\n', 1)
+        (self.repo / "tools.toml").write_text(manifest + FRIENDS_SHIPPED.format(base=BASE))
+        elsewhere = self.tmp / "elsewhere"                  # outside the repo, and there: only the rule leaves it out
+        elsewhere.mkdir()
+        (elsewhere / "far.iso").write_bytes(b"far iso")
+        (elsewhere / "Win11.iso").write_bytes(b"windows iso")
+        (self.repo / "local.toml").write_text(FRIENDS_LOCAL.format(elsewhere=elsewhere.as_posix()))
+        # the Tools window's choices are mine too: a friends pack ignores them
+        (self.repo / cr.CHOICES_FILE).write_text(json.dumps({"off": ["systemrescue"], "on": ["produkey"]}))
+        byo = self.repo / "byo"
+        (byo / "icons").mkdir(parents=True)
+        (byo / "icon-packs/mine").mkdir(parents=True)
+        for name in ("memtest86-pro.iso", "krd.iso", "r-studio.iso", "malwarebytes.iso"):
+            (byo / name).write_bytes(name.encode())
+        (byo / "splash.png").write_bytes(b"my splash")
+        (byo / "icons/r-studio.png").write_bytes(b"r-studio icon")
+        (byo / "icon-packs/mine/a.png").write_bytes(b"my icon pack")
+        for theme, marker in (("theme", "shipped.txt"), ("theme-night", "night.txt")):
+            (self.repo / theme).mkdir()
+            (self.repo / theme / marker).write_text(theme)
+        put("web/produkey.zip", zipped({"ProduKey.exe": b"MZ produkey"}))
+        self.cfg = cr.Config(repo=self.repo)
+        self.fetch()
+        self.fetch("systemrescue")                          # (switched off in the Tools window, so not fetched above)
+
+    def make(self, name, **flags):
+        out = self.tmp / name
+        rc, log = self.run_quiet(cr.cmd_pack, self.cfg, type("A", (), {"output": str(out), **flags})())
+        self.assertEqual(rc, 0, log)
+        with zipfile.ZipFile(out) as z:
+            return z.namelist(), json.loads(z.read(cr.PACK_META)), z.read("installer/README.txt").decode(), log
+
+    def test_friends_tools_follow_the_rules(self):
+        self.assertEqual(self.cfg.local_tools, {"r-studio", "malwarebytes", "far"})
+        self.assertEqual(self.cfg.local_overrides["memtest86"], {"path": "byo/memtest86-pro.iso"})
+        self.assertEqual(self.cfg.settings["theme"], "theme-night")
+        self.assertEqual(self.cfg.shipped_settings["theme"], "theme")
+        tools, outside = cr._friends_tools(self.cfg)
+        names = {t["name"] for t in tools}
+        for name in ("memtest86", "kaspersky-rd", "r-studio", "systemrescue", "lazarus-pe", "ventoy"):
+            self.assertIn(name, names)
+        for name in ("produkey", "windows11", "malwarebytes", "far"):
+            self.assertNotIn(name, names)
+        self.assertEqual(outside, ["Far Manager"])
+        self.assertTrue(all(t.get("enabled", True) for t in tools))
+        self.assertEqual(next(t for t in tools if t["name"] == "memtest86")["path"], "byo/memtest86-pro.iso")
+
+    def test_friends_pack_metadata(self):
+        here = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            rc, log = self.run_quiet(cr.cmd_pack, self.cfg, type("A", (), {"output": None, "friends": True})())
+        finally:
+            os.chdir(here)
+        self.assertEqual(rc, 0, log)
+        out = self.tmp / f"helix-boot-{cr.__version__}-{datetime.date.today().isoformat()}-friends.zip"
+        self.assertTrue(out.is_file(), log)
+        self.assertIn("left out of the friends pack, because their files are outside this folder: Far Manager", log)
+        with zipfile.ZipFile(out) as z:
+            meta = json.loads(z.read(cr.PACK_META))
+            readme = z.read("installer/README.txt").decode()
+        self.assertIs(meta["friends"], True)
+        self.assertIs(meta["public"], False)
+        self.assertEqual(meta["off"], [])
+        self.assertIn("with my tools, set up the way the project ships them. "
+                      "Don't share it beyond the people it was made for.", readme)
+        self.assertNotIn("Keep it private", readme)
+        packed = {i["name"] for i in meta["isos"]}
+        self.assertEqual(packed, {"systemrescue", "memtest86plus", "memtest86", "kaspersky-rd", "r-studio"})
+        self.assertIn("sysinternals", meta["apps"])
+        self.assertNotIn("produkey", meta["apps"])
+
+    def test_friends_pack_leaves_out_my_look(self):
+        names, meta, _, _ = self.make("friends.zip", friends=True)
+        theme = f"stick/{cr.THEME_SRC}"
+        self.assertNotIn(f"{theme}/mine/splash.png", names)
+        self.assertFalse([n for n in names if n.startswith(f"{theme}/icon-packs/mine/")])
+        self.assertIn(f"{theme}/mine/icons/r-studio.png", names)
+        self.assertIn(f"{theme}/shipped.txt", names)                    # the shipped theme, not my preset
+        self.assertNotIn(f"{theme}/night.txt", names)
+        self.assertFalse([n for n in names if "far.iso" in n or "Win11.iso" in n or "malwarebytes" in n])
+        self.assertEqual(self.cfg.settings["theme"], "theme-night")     # (the caller's configuration is untouched)
+
+    def test_friends_pack_ships_only_the_icons_its_tools_need(self):
+        icons = self.repo / "byo/icons"
+        for name in ("far", "produkey", "cat-rescue", "cat-unused"):      # far, produkey: not in the pack
+            (icons / f"{name}.png").write_bytes(name.encode())
+        (self.repo / "byo/icon-packs/mine/kaspersky-rd.png").write_bytes(b"my pack's icon")
+        names, _, _, _ = self.make("friends.zip", friends=True)
+        theme = f"stick/{cr.THEME_SRC}"
+        mine = sorted(n.rpartition("/")[2] for n in names if n.startswith(f"{theme}/mine/icons/"))
+        self.assertEqual(mine, ["cat-rescue.png", "cat-unused.png", "r-studio.png"])
+        with zipfile.ZipFile(self.tmp / "friends.zip") as z:
+            menu = json.loads(z.read(f"stick/{cr.BASE_JSON}"))
+        classes = {c["class"] for c in menu.get("menu_class", [])}
+        self.assertIn("r-studio", classes)
+        self.assertNotIn("kaspersky-rd", classes)        # (only my icon pack has it, and that stays home)
+        self.assertNotIn("kaspersky-rd", cr._pack_icons(self.cfg, friends=True))
+        self.assertIn("kaspersky-rd", cr._pack_icons(self.cfg))
+
+    def test_friends_pack_settings_are_a_copy(self):
+        seen = []
+        real = cr._stick_extras
+
+        def spy(cfg, *a, **kw):
+            seen.append(cfg)
+            return real(cfg, *a, **kw)
+        with unittest.mock.patch.object(cr, "_stick_extras", spy):
+            self.make("friends.zip", friends=True)
+        self.assertEqual(seen[0].settings, self.cfg.shipped_settings)
+        self.assertIsNot(seen[0].settings, self.cfg.shipped_settings)
+
+    def test_enabled_overrides_outside_the_folder_are_left_out(self):
+        home = self.tmp / "home"
+        home.mkdir()
+        (home / "memtest86-far.iso").write_bytes(b"far memtest")
+        local = (self.repo / "local.toml").read_text()
+        local = local.replace('[overrides.windows11]\nenabled = false', '[overrides.windows11]\nenabled = true', 1)
+        local = local.replace('path = "byo/memtest86-pro.iso"', 'path = "~/memtest86-far.iso"', 1)
+        (self.repo / "local.toml").write_text(local)
+        with unittest.mock.patch.dict(os.environ, {"HOME": str(home)}):
+            self.cfg = cr.Config(repo=self.repo)
+            tools, outside = cr._friends_tools(self.cfg)
+            names = {t["name"] for t in tools}
+            self.assertNotIn("windows11", names)          # absolute path, elsewhere
+            self.assertNotIn("memtest86", names)          # ~ path, outside the folder
+            self.assertEqual(sorted(outside), ["Far Manager", "PassMark MemTest86 Free", "Windows 11 Setup"])
+            _, meta, _, log = self.make("friends.zip", friends=True)
+        self.assertIn("left out of the friends pack, because their files are outside this folder:", log)
+        for title in ("Windows 11 Setup", "PassMark MemTest86 Free"):
+            self.assertIn(title, log)
+        packed = {i["name"] for i in meta["isos"]}
+        self.assertFalse(packed & {"windows11", "memtest86"})
+
+    def test_public_and_personal_packs_unchanged(self):
+        names, meta, readme, _ = self.make("personal.zip")
+        theme = f"stick/{cr.THEME_SRC}"
+        self.assertIs(meta["friends"], False)
+        self.assertIs(meta["public"], False)
+        self.assertEqual(meta["off"], ["malwarebytes", "systemrescue", "windows11"])
+        self.assertIn(f"{theme}/mine/splash.png", names)
+        self.assertIn(f"{theme}/icon-packs/mine/a.png", names)
+        self.assertIn(f"{theme}/night.txt", names)
+        self.assertIn("Keep it private", readme)
+        self.assertTrue(any(n.endswith("far.iso") for n in names))
+        with unittest.mock.patch.object(cr, "_from_its_source", lambda t, e: True):
+            names, meta, _, _ = self.make("public.zip", public=True)
+        self.assertIs(meta["friends"], False)
+        self.assertIs(meta["public"], True)
+        self.assertFalse([n for n in names if "r-studio" in n or "memtest86-pro" in n])
+
+    def test_friends_and_public_cannot_be_asked_for_together(self):
+        with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+            cr.main(["pack", "--friends", "--public"])
+        self.assertIn("not allowed with argument", err.getvalue())
+
+
 def fake_iso(platforms: list[int], efi_file: bool = False) -> bytes:
     """A minimal ISO: an El Torito catalog listing `platforms` (0 = BIOS, 0xEF = UEFI) and,
     optionally, EFI/BOOT/BOOTX64.EFI in the ISO 9660 tree."""
@@ -3497,6 +3750,259 @@ class TestReviewFixes(Base):
         self.assertTrue((dest / "chrome.png").is_file())
         self.assertIn("Name=Test", (dest / "PATheme.ini").read_text())
         self.assertFalse((dest / "keep").exists())
+
+
+class FriendsSignInTests(unittest.TestCase):
+    """The friends pack: a sign-in that only goes to the private Files folder, is kept 0600,
+    asked for again when it's refused, and never left to hang without a terminal."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="helix-friends-"))
+        env = unittest.mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.tmp / "config"),
+                                                    "APPDATA": str(self.tmp / "appdata")})
+        env.start()
+        self.addCleanup(env.stop)
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.cfg = type("Cfg", (), {"cache": self.tmp / "cache"})()
+        self.updater = cr._pack_updater()
+        p = unittest.mock.patch.object(cr, "_pack_updater", lambda: self.updater)
+        p.start()
+        self.addCleanup(p.stop)
+
+    @staticmethod
+    def refused(*a, **kw):
+        raise urllib.error.HTTPError(cr.PRIVATE_PREFIX + "x", 401, "Unauthorized", {}, None)
+
+    def quiet(self, fn, *a, **kw):
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(out):
+            try:
+                return fn(*a, **kw), out.getvalue()
+            except Exception as e:
+                e.output = out.getvalue()
+                raise
+
+    def test_prefix_matches_the_updater(self):
+        self.assertEqual(cr.PRIVATE_PREFIX, self.updater.PRIVATE_PREFIX)
+
+    def test_auth_header_is_unredirected_and_private_only(self):
+        req = cr._request(cr.PRIVATE_PREFIX + "x", auth="Basic a")
+        self.assertEqual(req.unredirected_hdrs.get("Authorization"), "Basic a")
+        self.assertNotIn("Authorization", req.headers)
+        moved = urllib.request.HTTPRedirectHandler().redirect_request(
+            req, None, 302, "Found", {}, "https://elsewhere.example/x")
+        self.assertFalse(moved.has_header("Authorization"))
+        for url in ("https://example.com/files/private/x", "http://helixtech.app/files/private/x",
+                    "https://helixtech.app/files/private.example.com/x", "https://helixtech.app/files/x"):
+            with self.subTest(url=url):
+                with self.assertRaises(cr.RescueError) as e:
+                    cr._request(url, auth="Basic secret")
+                self.assertNotIn("secret", str(e.exception))
+                with self.assertRaises(cr.RescueError), unittest.mock.patch("urllib.request.urlopen") as op:
+                    cr.download(url, self.tmp / "x.zip", auth="Basic secret")
+                op.assert_not_called()
+        self.assertFalse(cr._request(cr.PRIVATE_PREFIX + "x").has_header("Authorization"))
+
+    def test_401_keeps_part_and_raises_sign_in_failed(self):
+        dest = self.tmp / "pack.zip"
+        part = dest.with_name(dest.name + ".part")
+        part.write_bytes(b"0123456789")
+        seen = []
+
+        def urlopen(req, timeout=None):
+            seen.append(req)
+            self.refused()
+
+        with unittest.mock.patch("urllib.request.urlopen", urlopen):
+            with self.assertRaises(cr.SignInFailed) as e:
+                self.quiet(cr.download, cr.PRIVATE_PREFIX + "pack.zip", dest, auth="Basic c2VjcmV0")
+        self.assertIsInstance(e.exception, cr.RescueError)
+        self.assertNotIn("c2VjcmV0", str(e.exception))
+        self.assertEqual(part.read_bytes(), b"0123456789")
+        self.assertFalse(dest.exists())
+        self.assertEqual(len(seen), 1)                      # no retries of a refused sign-in
+        self.assertEqual(seen[0].get_header("Range"), "bytes=10-")
+        self.assertEqual(seen[0].unredirected_hdrs.get("Authorization"), "Basic c2VjcmV0")
+
+    def test_saved_sign_in_round_trip_and_mode(self):
+        f = cr.friends_file()
+        self.assertEqual(f, self.tmp / "config" / "helix-boot" / "friends.json")
+        self.assertIsNone(cr.load_friends_sign_in())
+        old = os.umask(0)
+        try:
+            cr.save_friends_sign_in("amy", "pa:ss wörd")
+            if os.name == "posix":
+                self.assertEqual(f.stat().st_mode & 0o777, 0o600)
+                f.chmod(0o644)                      # a file that was left readable is replaced, not reused
+                cr.save_friends_sign_in("amy", "pa:ss wörd")
+                self.assertEqual(f.stat().st_mode & 0o777, 0o600)
+        finally:
+            os.umask(old)
+        self.assertEqual(cr.load_friends_sign_in(), ("amy", "pa:ss wörd"))
+        self.assertEqual(sorted(p.name for p in f.parent.iterdir()), ["friends.json"])
+        cr.forget_friends_sign_in()
+        self.assertFalse(f.exists())
+        cr.forget_friends_sign_in()                 # nothing to forget is fine
+        self.assertIsNone(cr.load_friends_sign_in())
+
+    def test_broken_sign_in_file_means_none(self):
+        f = cr.friends_file()
+        f.parent.mkdir(parents=True)
+        for text in ("{", "[]", '{"user":"a"}', '{"user":"a","password":5}', '{"user":"","password":"p"}',
+                     '{"user":"a:b","password":"p"}', b"\xff\xfe"):
+            with self.subTest(text=text):
+                f.write_bytes(text if isinstance(text, bytes) else text.encode())
+                self.assertIsNone(cr.load_friends_sign_in())
+        f.unlink()
+        f.mkdir()                                   # unreadable as a file: an OSError
+        self.assertIsNone(cr.load_friends_sign_in())
+
+    def test_online_pack_reasks_after_401_then_saves(self):
+        answers = iter([("amy", "wrong"), ("amy", "right")])
+        ask = unittest.mock.Mock(side_effect=lambda: next(answers))
+        calls = []
+
+        def prepare_pack(cache, base, download, channel="public", auth=None, source=None):
+            calls.append((cache, channel, auth))
+            if len(calls) == 1:
+                raise self.updater.SignInNeeded("the private Files folder did not accept the sign-in")
+            return cache / "friends.zip"
+
+        self.updater.prepare_pack = prepare_pack
+        got, out = self.quiet(cr.online_pack, self.cfg, None, channel="friends", ask=ask)
+        self.assertEqual(got, self.cfg.cache / "friends-packs" / "friends.zip")
+        self.assertEqual(ask.call_count, 2)
+        self.assertEqual([c[1] for c in calls], ["friends", "friends"])
+        self.assertEqual([c[0] for c in calls], [self.cfg.cache / "friends-packs"] * 2)
+        self.assertEqual(calls[1][2], self.updater.basic_auth("amy", "right"))
+        self.assertEqual(cr.load_friends_sign_in(), ("amy", "right"))
+        self.assertNotIn("wrong", out)
+
+    def test_saved_sign_in_is_used_then_forgotten_when_refused(self):
+        cr.save_friends_sign_in("amy", "old")
+        ask = unittest.mock.Mock(return_value=("amy", "new"))
+
+        def prepare_pack(cache, base, download, channel="public", auth=None, source=None):
+            if auth == self.updater.basic_auth("amy", "old"):
+                raise self.updater.SignInNeeded("refused")
+            return cache / "friends.zip"
+
+        self.updater.prepare_pack = prepare_pack
+        self.quiet(cr.online_pack, self.cfg, None, channel="friends", ask=ask)
+        self.assertEqual(ask.call_count, 1)
+        self.assertEqual(cr.load_friends_sign_in(), ("amy", "new"))
+        ask.reset_mock()
+        self.quiet(cr.online_pack, self.cfg, None, channel="friends", ask=ask)
+        ask.assert_not_called()                     # the saved one works: no question
+
+    def test_sign_in_is_saved_once_the_catalog_answers(self):
+        # an interrupted multi-GiB download mustn't mean typing the password again next time
+        ask = unittest.mock.Mock(return_value=("amy", "right"))
+
+        def prepare_pack(cache, base, download, channel="public", auth=None, source=None):
+            self.assertIsNone(cr.load_friends_sign_in())
+            download(cr.PRIVATE_PREFIX + "pack.zip", cache / "pack.zip", auth=auth)
+
+        def interrupted(req, timeout=None):
+            self.assertEqual(cr.load_friends_sign_in(), ("amy", "right"))
+            raise KeyboardInterrupt
+
+        self.updater.prepare_pack = prepare_pack
+        with unittest.mock.patch("urllib.request.urlopen", interrupted), self.assertRaises(KeyboardInterrupt):
+            self.quiet(cr.online_pack, self.cfg, None, channel="friends", ask=ask)
+        self.assertEqual(cr.load_friends_sign_in(), ("amy", "right"))
+
+    def test_online_pack_three_failures_stop(self):
+        ask = unittest.mock.Mock(return_value=("amy", "hunter2"))
+
+        def prepare_pack(cache, base, download, channel="public", auth=None, source=None):
+            cache.mkdir(parents=True, exist_ok=True)
+            download(cr.PRIVATE_PREFIX + "pack.zip", cache / "pack.zip", auth=auth)
+
+        self.updater.prepare_pack = prepare_pack
+        with unittest.mock.patch("urllib.request.urlopen", self.refused), self.assertRaises(cr.RescueError) as e:
+            self.quiet(cr.online_pack, self.cfg, None, channel="friends", ask=ask)
+        self.assertEqual(ask.call_count, 3)
+        self.assertIn("sign-in", str(e.exception))
+        secret = self.updater.basic_auth("amy", "hunter2")
+        for text in (str(e.exception), e.exception.output):
+            self.assertNotIn("hunter2", text)
+            self.assertNotIn(secret.split()[1], text)
+        self.assertIsNone(cr.load_friends_sign_in())
+
+    def test_no_answer_means_no_friends_pack(self):
+        self.updater.prepare_pack = unittest.mock.Mock()
+        for ask in (None, lambda: None):
+            with self.subTest(ask=ask), self.assertRaises(cr.RescueError) as e:
+                cr.online_pack(self.cfg, None, channel="friends", ask=ask)
+            self.assertEqual(str(e.exception), "the friends pack needs a sign-in")
+        self.updater.prepare_pack.assert_not_called()
+
+    def test_no_terminal_fails_fast(self):
+        env = {**os.environ, "HOME": str(self.tmp / "home"), "HELIX_CACHE": str(self.tmp / "cache")}
+        r = subprocess.run([sys.executable, str(ROOT / "helix"), "online-pack", "--friends"],
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10,
+                           start_new_session=True, env=env)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("the friends pack needs a sign-in: run this in a terminal", r.stderr)
+        self.assertFalse(cr.friends_file().exists())
+
+    @unittest.skipUnless(os.name == "posix", "a pseudo-terminal")
+    def test_piped_stdin_still_asks_on_the_terminal(self):
+        # stdin a pipe, but a terminal to type on: the prompt goes to /dev/tty, the password unechoed
+        driver = r"""
+import importlib.machinery, importlib.util, os, pty, sys, time
+pid, fd = pty.fork()
+if pid == 0:
+    loader = importlib.machinery.SourceFileLoader("helix", sys.argv[1])
+    spec = importlib.util.spec_from_loader("helix", loader)
+    cr = importlib.util.module_from_spec(spec)
+    loader.exec_module(cr)
+    sys.stdin = open(os.devnull)
+    got = cr._terminal_sign_in()
+    os.write(1, f"GOT {got[0]} {len(got[1])}\n".encode())
+    os._exit(0)
+out, end = b"", time.time() + 15
+for want, answer in ((b"User name: ", b"amy\n"), (b"Password: ", b"s3cret\n"), (b"GOT", b"")):
+    while want not in out and time.time() < end:
+        try:
+            out += os.read(fd, 1024)
+        except OSError:
+            break
+    os.write(fd, answer)
+os.waitpid(pid, 0)
+sys.stdout.write(out.decode())
+"""
+        r = subprocess.run([sys.executable, "-c", driver, str(ROOT / "helix")], capture_output=True,
+                           text=True, timeout=30, stdin=subprocess.DEVNULL)
+        self.assertIn("User name: amy", r.stdout, r.stderr)
+        self.assertIn("GOT amy 6", r.stdout, r.stderr)
+        self.assertNotIn("s3cret", r.stdout)
+
+    def test_forget_sign_in_on_its_own(self):
+        cr.save_friends_sign_in("amy", "pw")
+        with unittest.mock.patch.dict(os.environ, {"HELIX_CACHE": str(self.tmp / "cache")}):
+            self.updater.prepare_pack = unittest.mock.Mock()
+            self.updater.prepare_public_pack = unittest.mock.Mock()
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = cr.main(["online-pack", "--forget-sign-in"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(out.getvalue(), "")        # stdout is only ever a pack's path
+        self.assertIn("Forgot", err.getvalue())
+        self.assertFalse(cr.friends_file().exists())
+        self.updater.prepare_pack.assert_not_called()
+        self.updater.prepare_public_pack.assert_not_called()
+
+    def test_public_online_pack_unchanged(self):
+        self.updater.prepare_public_pack = unittest.mock.Mock(return_value=self.tmp / "public.zip")
+        self.updater.prepare_pack = unittest.mock.Mock()
+        ask = unittest.mock.Mock()
+        self.assertEqual(cr.online_pack(self.cfg, None, ask=ask), self.tmp / "public.zip")
+        self.updater.prepare_public_pack.assert_called_once_with(self.cfg.cache / "public-packs", None, cr.download)
+        self.updater.prepare_pack.assert_not_called()
+        ask.assert_not_called()
+        self.assertFalse(cr.friends_file().exists())
 
 
 if __name__ == "__main__":
