@@ -7,6 +7,7 @@
 #   ./HelixBoot.sh theme [...]      a stick's look: theme, icons, background, splash (theme --help)
 #   ./HelixBoot.sh check [...]      read a stick back and find damaged or missing files (check --help)
 #   ./HelixBoot.sh helix [...]      the helix engine: list, check, fetch, pack, ...
+#   ./HelixBoot.sh online-pack [--base ZIP]   download or incrementally update a public pack
 #   ./HelixBoot.sh self-update      get the latest release of this file, verified, in this one's place
 #   ./HelixBoot.sh --version
 #
@@ -62,28 +63,42 @@ HELIX=$app/helix
 
 # The newest Helix Boot pack beside this file, if any
 pack=''
-for z in "$here"/*.zip; do
+places=("$here")
+[[ ${here##*/} != installer ]] || places+=("$here/..")
+for place in "${places[@]}"; do
+ for z in "$place"/*.zip; do
   [[ -f $z ]] || continue
   if unzip_has "$z" helix-boot-pack.json || unzip_has "$z" commander-rescue-pack.json; then
     if [[ -z $pack || $z -nt $pack ]]; then pack=$z; fi
   fi
+ done
 done
 
 run() {  # run <install|refresh> [options]: with the pack beside this file unless --from is given
   local script=$1
   shift
   local -a from=()
-  if [[ -n $pack && " $* " != *" --from "* ]]; then from=(--from "$pack"); fi
+  local base=$pack
+  if [[ -z $base && " $* " == *" --online-pack "* && -f $here/Helix.zip ]]; then base=$here/Helix.zip; fi
+  if [[ -n $base && " $* " != *" --from "* ]]; then from=(--from "$base"); fi
   exec "$app/$script.sh" "${from[@]}" "$@"
+}
+
+get_pack() {
+  local base=$pack
+  if [[ -z $base && -f $here/Helix.zip ]]; then base=$here/Helix.zip; fi
+  if (($# == 0)) && [[ -n $base ]]; then set -- --base "$base"; fi
+  exec "$HELIX" online-pack "$@"
 }
 
 case ${1:-} in
   --version | -V) echo "Helix Boot $VERSION (HelixBoot.sh)"; exit 0 ;;
-  -h | --help) sed -n '2,17s/^# \{0,1\}//p' "$self"; exit 0 ;;
+  -h | --help) sed -n '2,18s/^# \{0,1\}//p' "$self"; exit 0 ;;
   install | refresh) cmd=$1; shift; run "$cmd" "$@" ;;
   theme) shift; exec "$app/theme.sh" "$@" ;;
   check) shift; exec "$app/check.sh" "$@" ;;
   helix) shift; exec "$HELIX" "$@" ;;
+  online-pack) shift; get_pack "$@" ;;
   self-update) exec "$HELIX" self-update --asset HelixBoot.sh --program "$self" ;;
   '') ;;
   *) die "unknown command: $1 (try --help)" ;;
@@ -99,6 +114,7 @@ printf '  %s3)%s Change a stick'"'"'s look       %s(theme, icons, background, sp
 printf '  %s4)%s Check for tool updates       %s(no downloads)%s\n' "$B" "$X" "$D" "$X"
 printf '  %s5)%s Check a stick for damage     %s(reads it all back)%s\n' "$B" "$X" "$D" "$X"
 printf '  %s6)%s Update Helix Boot itself     %s(this file, from the latest release)%s\n' "$B" "$X" "$D" "$X"
+printf '  %s7)%s Download or update a public HelixPack\n' "$B" "$X"
 printf '  %sq)%s Quit\n\n' "$B" "$X"
 read -rp "  Choose: " pick
 case $pick in
@@ -108,6 +124,7 @@ case $pick in
   4) exec "$HELIX" check ;;
   5) exec "$app/check.sh" ;;
   6) exec "$HELIX" self-update --asset HelixBoot.sh --program "$self" ;;
+  7) get_pack ;;
   *) exit 0 ;;
 esac
 exit 0

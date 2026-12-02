@@ -49,8 +49,6 @@ and smoke-tests `HelixBoot.exe` on Windows, and checks the Lazarus launcher
 - After adding a tool or category, run `theme/build-theme.py` so it gets a menu
   icon (a test checks this). The same run regenerates the theme presets and the
   letter-badge icon pack; see [theme notes](docs/theming.md) for adding a preset.
-- A tool to run on a working Mac is an app with `platform = "mac"`: it goes in
-  the stick's `Mac` folder as downloaded.
 - Anything that removes files from a stick must keep to the rule in the README
   ("Updating from more than one PC"): another PC's tools are never removed
   unless asked for with `--prune-unknown`.

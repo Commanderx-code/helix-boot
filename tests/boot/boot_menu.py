@@ -59,7 +59,7 @@ def mtools(image: Path, *cmd, offset: bool = True):
 
 
 def build_disk(cr, cfg, work: Path) -> Path:
-    """A Ventoy disk laid out by the engine (ventoy_layout, as a Mac install writes it), with a
+    """A Ventoy disk laid out by the engine, with a
     FAT32 data partition, and the splash added to Ventoy's boot script as install.sh adds it."""
     ventoy = Path(run(ROOT / "helix", "ventoy-path").stdout.strip())
     layout = cr.ventoy_layout(ventoy, DISK_SECTORS, data_type=0x0C)
@@ -226,7 +226,7 @@ def check_theme(cr, cfg, stick: Path, disk: Path, theme: str, firmware: str, out
 
 
 def check_image(image: Path, firmware: str, out: Path, work: Path) -> list[str]:
-    """Boot a disk made elsewhere (a stick written on a Mac) and check the menu comes up on it, in
+    """Boot a supplied disk image and check that its menu comes up in
     the default theme. The image is copied first: booting writes to a disk."""
     disk = work / f"image-{firmware}.img"
     shutil.copyfile(image, disk)

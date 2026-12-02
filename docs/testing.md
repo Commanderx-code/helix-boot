@@ -39,14 +39,6 @@ to it (`scripts/vm-stick.sh give <vm>`).
    mounted again.
 5. `--add-launcher`: Helix Boot is in the applications menu and starts from it.
 
-## Mac
-
-On a Mac, with the stick plugged in: `./HelixBoot-mac-arm64` (or `-x86_64`).
-
-1. `list` shows the stick. `update` asks, then updates it. `check` passes.
-2. One Mac tool from the stick's `Mac` folder opens.
-3. `self-update`, on a version older than the latest release.
-
 ## Booting the stick on a real PC
 
 1. The splash shows for a second, then the menu, with icons.
@@ -77,6 +69,5 @@ On a Mac, with the stick plugged in: `./HelixBoot-mac-arm64` (or `-x86_64`).
 | Linux window: Install, Eject, Repair, the launcher | | Not tried |
 | Windows app: Install with the stick test, Repair stick, Update on 0.7.5 | | Not tried |
 | "Start the new version now?" after an update in the window | | Not tried (the swap itself was, from the command line) |
-| Mac program on a real Mac | | Not tried (CI runs it on GitHub's Macs, against disk images) |
 | Booting the stick on a real PC: L, F1, Lazarus's taskbar, Secure Boot | | Not tried (CI boots it in a virtual PC) |
 | A public, split pack opened on someone else's PC | | Not tried |

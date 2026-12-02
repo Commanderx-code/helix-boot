@@ -12,18 +12,21 @@ too: Ventoy's wimboot plugin comes with the stick.
 | Menu | Tools | Source · verification |
 |---|---|---|
 | Antivirus | Dr.Web LiveDisk | vendor site · unverified |
+| | UALinux Rescue Pack | [bring your own](../byo/README.md) |
 | | Kaspersky Rescue Disk *(off by default, see below)* | vendor site · unverified |
 | Backup and Recovery | Rescuezilla | GitHub · sha256 |
 | | Clonezilla | SourceForge · sha512 |
 | Boot Repair | Super GRUB2 Disk | SourceForge · sha256 |
 | | Boot-Repair-Disk | SourceForge · md5 |
+| | EasyUEFI | [bring your own](../byo/README.md) |
 | Diagnostic Tools | Memtest86+ | memtest.org · sha512 |
 | Disk Wipe | ShredOS (nwipe) | GitHub · sha256 |
 | | DBAN (BIOS boot only) | SourceForge · md5 |
 | Live Operating Systems | **Lazarus PE**, your own [PhoenixPE](https://github.com/PhoenixPE/PhoenixPE) Windows 11 build | built locally · [guide](../pe/README.md) |
 | | Hiren's BootCD PE | hirensbootcd.org · unverified |
+| | Active@ Data Studio | [bring your own](../byo/README.md) |
 | Partition Tools | GParted Live | SourceForge · sha512 |
-| Password Removal | *bring your own* (e.g. Jayro's Lockpick) | [`byo/`](../byo/README.md) |
+| Password Removal | *bring your own* (e.g. Jayro's Lockpick, Passware Kit Forensic) | [`byo/`](../byo/README.md) |
 | Windows Recovery | *bring your own* (Windows 10/11 setup, DaRT) | [`byo/`](../byo/README.md) |
 | OS Images | *yours*: drop Windows or Linux installer ISOs into `ISO/OSimages` on the stick | shown once it holds an image |
 
@@ -39,27 +42,6 @@ are *off by default*: Kaspersky Virus Removal Tool and ProduKey. The launcher al
 [Chris Titus Tech's WinUtil](https://github.com/ChrisTitusTech/winutil) for
 after a repair: run it from the stick in the fixed Windows to debloat, tweak
 or reinstall apps.
-
-**Tools for a Mac**, in `USB:/Mac` with a `README.txt`. Nothing on the stick
-boots a Mac (Apple silicon can't start a PC stick at all), so these are for a
-Mac that still runs, Apple silicon included: copy a tool to the Mac, then open
-it. Each stays as downloaded (`.dmg`, `.pkg`, `.zip`), because an unpacked Mac
-app doesn't survive the stick's exFAT file system.
-
-| For | Tools |
-|---|---|
-| Finding the problem | EtreCheck, Stats, Macs Fan Control, coconutBattery, GrandPerspective |
-| Malware | Malwarebytes for Mac, and from [Objective-See](https://objective-see.org): KnockKnock, TaskExplorer, LuLu, Netiquette, BlockBlock |
-| Cleaning up | OnyX and Maintenance (one each for macOS 26, 15 and 14), AppCleaner, Pearcleaner |
-| Data | SuperDuper! and Vorta (backup), TestDisk & PhotoRec and DMDE (recovery) |
-| Reinstalling | Mist (macOS installers), OpenCore Legacy Patcher (newer macOS on older Intel Macs) |
-| Handy | Keka (archives macOS can't open by itself), RustDesk (remote support), balenaEtcher (writes boot sticks) |
-| Tweaks | [Chris Titus Tech's MacUtil](https://github.com/ChrisTitusTech/macutil) *(on hold upstream)* |
-
-CI opens every one of these on a real Mac, and checks that what is inside is
-whole, signed by its developer and accepted by Gatekeeper. The `README.txt`
-says which macOS each one needs (AppCleaner 15.6, Keka 10.10, …); CI checks
-those against the apps too.
 
 <details>
 <summary><b>Notes on unverified tools, antivirus and Kaspersky</b></summary>
@@ -131,8 +113,8 @@ Studio, BootIt Bare Metal, SpinRite, PassMark MemTest86, HDAT2, Windows 10/11
 Setup, Microsoft DaRT and Jayro's Lockpick. Drop the ISO into
 [`byo/`](../byo/README.md) under its slot name and `./refresh.sh` puts it in the
 right menu. Anything else (another ISO, a `.wim`, a portable app) gets a slot
-of its own in `local.toml`. Nothing in `byo/` is ever downloaded, shared or
-committed.
+of its own in `local.toml`. Registered copies from `byo/` go into private
+packs. These files stay out of Git and public packs.
 
 ## Your own changes
 

@@ -48,7 +48,8 @@ class TestLinuxInstaller(unittest.TestCase):
                   "pe/launcher/HelixApps.cmd", "pe/launcher/FindStick.ps1", "pe/lazarus/LazarusLauncher.ps1"):
             self.assertTrue((apps[0] / f).is_file(), f)
         self.assertTrue(os.access(apps[0] / "install.sh", os.X_OK))
-        self.assertFalse(list(apps[0].rglob("*.py")), "build scripts don't belong in it")
+        self.assertEqual([p.relative_to(apps[0]).as_posix() for p in apps[0].rglob("*.py")],
+                         ["scripts/pack-update.py"], "ship the runtime updater, without build scripts")
         self.assertTrue((self.folder / "byo/README.md").is_file())   # your folder, next to it
 
     def test_your_local_toml_beside_it_is_used(self):
@@ -62,6 +63,10 @@ class TestLinuxInstaller(unittest.TestCase):
         r = self.run_it("install", "--help")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("Usage: ./install.sh", r.stdout)
+        self.assertIn("--online-pack", r.stdout)
+        r = self.run_it("online-pack", "--help")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("--base", r.stdout)
         r = self.run_it("theme", "--help")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("Usage: ./theme.sh", r.stdout)

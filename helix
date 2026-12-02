@@ -159,11 +159,9 @@ def _volume_of(path: Path) -> Path:
 
 def repair_hint(volume: Path, system: str | None = None) -> str:
     """How to repair the filesystem on a volume, on this system."""
-    system = system or ("windows" if os.name == "nt" else "mac" if sys.platform == "darwin" else "linux")
+    system = system or ("windows" if os.name == "nt" else "linux")
     if system == "windows":
         return f"open a Command Prompt as administrator and run:  chkdsk {str(volume).rstrip(chr(92))} /f"
-    if system == "mac":
-        return f"run:  diskutil repairVolume \"{volume}\"  (or Disk Utility, First Aid)"
     dev = "/dev/sdX1"
     try:
         src = subprocess.run(["findmnt", "-no", "SOURCE", "--target", str(volume)],
@@ -227,6 +225,15 @@ def _stick_errors(fn):
 
 
 # ── Config ────────────────────────────────────────────────────────────────
+# Legacy preferences and stick records may still name the retired utilities.
+RETIRED_MAC_TOOLS = frozenset("""
+appcleaner blockblock coconutbattery dmde-mac etcher-arm etcher-intel etrecheck
+grandperspective keka knockknock lulu macs-fan-control macutil maintenance-sequoia
+maintenance-sonoma maintenance-tahoe malwarebytes-mac mist netiquette onyx-sequoia onyx-sonoma
+onyx-tahoe opencore-legacy-patcher pearcleaner rustdesk-arm rustdesk-intel stats superduper
+taskexplorer testdisk-mac vorta-arm vorta-intel
+""".split())
+
 CHOICES_FILE = "tool-choices.json"      # beside local.toml: what the app's Tools window was told
 
 
@@ -246,7 +253,7 @@ def tool_choices(cfg: "Config") -> list[dict]:
     for t in cfg.tools:
         if t["kind"] not in ("iso", "app"):
             continue                    # (Ventoy and the menu's own parts aren't a choice)
-        cat = cfg.categories.get(t.get("category"), {}).get("title") or ("Mac" if t.get("platform") == "mac" else "Apps")
+        cat = cfg.categories.get(t.get("category"), {}).get("title") or "Apps"
         out.append({"name": t["name"], "title": t["title"], "category": cat, "on": bool(t.get("enabled", True)),
                     "yours": bool(t.get("byo")), "description": t.get("description") or ""})
     order = {c: n for n, c in enumerate(dict.fromkeys(t["category"] for t in out))}
@@ -301,9 +308,20 @@ class Config:
             ldata_tools = ldata.get("tool", [])
         else:
             ldata_tools = []
-        # What you ticked and unticked in the app's Tools window (tool-choices.json beside local.toml):
-        # on top of local.toml, and only for tools that still exist.
-        known = {t.get("name"): t for t in data.get("tool", [])}
+        # Ignore old Mac entries and stale overrides so a pre-upgrade local.toml still works.
+        tools, retired = [], set()
+        for tool in data.get("tool", []):
+            name = tool.get("name")
+            platform = overrides.get(name, {}).get("platform", tool.get("platform"))
+            if tool.get("kind") == "app" and platform == "mac":
+                retired.add(name)
+            else:
+                tools.append(tool)
+        ldata_tools = [tool for tool in ldata_tools if tool.get("name") not in retired]
+        # Saved choices are applied on top of local.toml for tools that still exist.
+        known = {t.get("name"): t for t in tools}
+        retired.update(RETIRED_MAC_TOOLS)
+        overrides = {n: o for n, o in overrides.items() if n in known or n not in retired}
         self.shipped_on = {n: {**t, **overrides.get(n, {})}.get("enabled", True) for n, t in known.items()}
         self.choices = _load_choices(repo) if manifest is None else {"off": [], "on": []}
         for key, value in (("off", False), ("on", True)):
@@ -323,7 +341,7 @@ class Config:
         self.categories = {c["id"]: c for c in data.get("category", [])}
         self.tools: list[dict] = []
         seen = set()
-        for t in data.get("tool", []):
+        for t in tools:
             t = {**t, **overrides.get(t.get("name", ""), {})}
             if self.windows:  # `windows = { asset = [...] }` swaps in the Windows download
                 t.update(t.get("windows", {}))
@@ -343,7 +361,6 @@ class Config:
             os.rename(old, self.cache)          # renamed with the project: move it over, don't re-download
         self.iso_root = self.settings.get("iso_root", "ISO")
         self.apps_root = self.settings.get("apps_root", "Apps")
-        self.mac_root = self.settings.get("mac_root", "Mac")   # apps with platform = "mac"
         self.stick_label = str(self.settings.get("stick_label", STICK_LABEL))   # the name install gives a stick
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,11}", self.stick_label):
             raise RescueError("stick_label must be 1 to 11 letters, digits, - or _ (it is the stick's volume name)")
@@ -357,17 +374,16 @@ class Config:
             raise RescueError(f"{where} is defined twice")
         if t.get("kind") not in KINDS:
             raise RescueError(f"{where}: kind must be one of {sorted(KINDS)}")
+        if not isinstance(t.get("redistribute", True), bool):
+            raise RescueError(f"{where}: redistribute must be true or false")
         _validate_tree_patch(t)
+        if t.get("platform") is not None:
+            raise RescueError(f"{where}: unsupported platform {t['platform']!r}")
         for img, colour in (t.get("recolor") or {}).items():
             if not re.fullmatch(r"[0-9A-Fa-f]{6}", str(colour)):
                 raise RescueError(f"{where}: recolor.{img} must be a hex colour like 2AA9BE")
         if t.get("ventoy_mode") and t.get("ventoy_mode") not in VENTOY_MODES:
             raise RescueError(f"{where}: ventoy_mode must be one of {sorted(VENTOY_MODES)}")
-        if t.get("platform") not in (None, "mac") or (t.get("platform") and t["kind"] != "app"):
-            raise RescueError(f"{where}: platform can only be \"mac\", on an app")
-        if "macos" in t and not (t.get("platform") == "mac" and isinstance(t["macos"], str)
-                                 and re.fullmatch(r"\d+(\.\d+){0,2}", t["macos"])):
-            raise RescueError(f"{where}: macos is the oldest macOS a Mac app runs on, such as \"10.13\" or \"15.6\"")
         if t["kind"] == "file":
             dest = t.get("dest") or ""
             if not dest or dest.startswith("/") or ".." in dest.split("/"):
@@ -1602,7 +1618,7 @@ def build_ventoy_json(cfg: Config, placed: list[dict], icons: set[str] = frozens
 
 def _flush_volume(mnt: Path) -> None:
     """Push everything written to the stick out of the OS cache."""
-    if hasattr(os, "sync"):  # Linux / macOS
+    if hasattr(os, "sync"):  # Linux
         os.sync()
         return
     if os.name == "nt":  # FlushFileBuffers on the volume (needs admin, which the Windows app has)
@@ -1754,12 +1770,6 @@ def _plan(cfg: Config, lock: dict) -> tuple[list[dict], list[tuple], list[str]]:
     return placed, apps, missing
 
 
-def _app_root(cfg: Config, t: dict) -> str:
-    """The stick folder an app goes in: Apps, or Mac for `platform = "mac"` (tools to run on a
-    working Mac; they stay as downloaded, since an unpacked .app doesn't survive exFAT)."""
-    return cfg.mac_root if t.get("platform") == "mac" else cfg.apps_root
-
-
 def _check_app_cache(entry: dict, src: Path) -> None:
     """Do not turn changed cache bytes into newly trusted per-file hashes."""
     if entry.get("sha256") and file_hash(src) != entry["sha256"]:
@@ -1782,27 +1792,6 @@ Your own settings (local.toml) and tools (byo/) go beside the app you run. To
 use the ones you already have, run Helix Boot from the folder that holds them.
 https://github.com/Commanderx-code/helix-boot
 """
-
-
-def _mac_readme(cfg: Config, apps: list[tuple]) -> bytes | None:
-    """Mac/README.txt: what each Mac tool is, and how to open it."""
-    mac = [(t, src) for t, _, src in apps if t.get("platform") == "mac"]
-    if not mac:
-        return None
-    lines = ["Helix Boot: tools for a Mac", "===========================", "",
-             "These run on a working Mac; nothing here boots one. Copy a tool's folder to the Mac",
-             "first (the Desktop will do), then open the file in it: a .dmg or .pkg opens with a",
-             "double-click, a .zip unpacks to the app. If macOS won't open an app because it can't",
-             "check its developer, allow it under System Settings > Privacy & Security (Open Anyway);",
-             "on macOS 14 and older, right-clicking the app and choosing Open does the same.", ""]
-    for t, src in sorted(mac, key=lambda ts: ts[0]["title"].lower()):
-        lines += [f"{t['title']}", f"    {t['name']}/{src.name}"]
-        lines += [f"    {t['description']}"] if t.get("description") else []
-        if t.get("macos"):          # "14.0" reads better as 14; "15.6" and "10.13" stay
-            oldest = re.sub(r"(?<=\d{2})\.0$", "", t["macos"])
-            lines += [f"    Needs macOS {oldest} or newer"]
-        lines += [""]
-    return "\n".join(lines).encode("utf-8")
 
 
 def _trees(cfg: Config, lock: dict) -> list[tuple[dict, dict, Path]]:
@@ -2025,8 +2014,8 @@ def _tools_txt(cfg: Config, placed: list[dict], apps: list[tuple]) -> bytes:
         cat = cfg.categories.get(item.get("category"), {})
         groups.setdefault(str(cat.get("title") or "Boot menu"), []).append((item["title"], _plain_version(item.get("version"))))
     for t, entry, _ in apps:
-        where = "Tools for a Mac (the Mac folder)" if t.get("platform") == "mac" else "Apps for Windows (the Apps folder)"
-        groups.setdefault(where, []).append((t["title"], _plain_version(entry.get("version"))))
+        groups.setdefault("Apps for Windows (the Apps folder)", []).append(
+            (t["title"], _plain_version(entry.get("version"))))
     order = [str(c.get("title")) for c in cfg.categories.values()]
     lines = [f"Helix Boot {__version__}: what is on this stick", "=" * 44, "",
              "Each tool and its version (a date is the day a tool with no version number was",
@@ -2069,9 +2058,6 @@ def _stick_extras(cfg: Config, placed: list[dict], apps: list[tuple]) -> list[tu
              for t, _, _ in apps if t.get("entry")]
     out.append((f"{cfg.apps_root}/apps.txt", ("\r\n".join(lines) + "\r\n").encode("utf-8")))
     out.append((TOOLS_TXT, _tools_txt(cfg, placed, apps)))
-    readme = _mac_readme(cfg, apps)
-    if readme:
-        out.append((f"{cfg.mac_root}/README.txt", readme))
     own = {rel.rpartition("/")[0] for rel, _ in out if rel.endswith(("/HelixBoot.exe", "/HelixBoot.sh"))}
     for folder in sorted(own):          # the apps on the stick itself: say what they are
         out.append((f"{folder}/README.txt", STICK_README.encode("utf-8")))
@@ -2240,7 +2226,7 @@ def _carry_extras(mnt: Path, extras: list[tuple[str, Path | bytes]], kept: list[
                 data += ("\r\n".join(lines) + "\r\n").encode("utf-8") if lines else b""
             elif rel == TOOLS_TXT and (kept or kept_apps) and isinstance(data, bytes):
                 names = sorted([k.rpartition("/")[2] for k in kept] + list(kept_apps), key=str.lower)
-                data += ("\r\n".join(["From another PC (this one has no copy of them, so they stay as they are)",
+                data += ("\r\n".join(["Tools kept from an earlier update",
                                        *[f"  {n}" for n in names], ""]) + "\r\n").encode("utf-8")
         except (OSError, ValueError):
             pass        # nothing readable to carry over: the tools still boot, under their file names
@@ -2465,6 +2451,17 @@ def _load_hashes(mnt: Path) -> dict:
             if isinstance(a, dict) and isinstance(a.get("files"), dict) and isinstance(a.get("dir"), str)}
 
 
+def _legacy_mac_app_dir(cfg: Config, name: str, hashes: dict) -> str | None:
+    """Find the last recorded folder of a retired utility, including custom Mac apps."""
+    directory = (hashes.get(name) or {}).get("dir")
+    if directory == f"{cfg.apps_root}/{name}":
+        return None  # a Windows app may reuse a retired tool's name
+    legacy = f"{cfg.settings.get('mac_root', 'Mac')}/{name}"
+    if directory == legacy or name in RETIRED_MAC_TOOLS:
+        return directory or legacy
+    return None
+
+
 def _save_hashes(mnt: Path, hashes: dict, app_state: dict) -> None:
     """Keep the records of the apps still on the stick (another PC's too)."""
     text = json.dumps({"apps": {n: h for n, h in sorted(hashes.items()) if n in app_state}},
@@ -2531,7 +2528,7 @@ def check_due(state: dict, today: dt.date | None = None) -> str | None:
         return None
     return (f"This stick was last checked {days} days ago." if last else
             f"This stick hasn't been checked in {days} days.") + \
-        " Sticks go bad quietly: Check stick (./check.sh, helix-mac check) reads it all back."
+        " Sticks go bad quietly: Check stick (./check.sh) reads it all back."
 
 
 def _damage_seen(state: dict) -> list[str]:
@@ -2637,9 +2634,8 @@ def cmd_sync(cfg: Config, args) -> int:
             info(f"{t['title']}: left out, as asked")
             continue
         _check_app_cache(entry, src)
-        root = mnt / _app_root(cfg, t)
-        dst = root / t["name"]
-        unzip = zipfile.is_zipfile(src) and t.get("platform") != "mac"
+        dst = app_root / t["name"]
+        unzip = zipfile.is_zipfile(src)
         rec = hashes.get(t["name"])
         keeps = [str(pat) for pat in t.get("settings", [])]
         if args.verify or (not args.dry_run and not (rec and same_build(rec.get("version"), entry["version"])
@@ -2649,17 +2645,17 @@ def cmd_sync(cfg: Config, args) -> int:
                     files = _zip_hashes(zf)
             else:
                 files = {src.name: file_hash(src)}
-            hashes[t["name"]] = {"version": entry["version"], "dir": f"{_app_root(cfg, t)}/{t['name']}",
+            hashes[t["name"]] = {"version": entry["version"], "dir": f"{cfg.apps_root}/{t['name']}",
                                  "files": files, "settings": keeps}
         if (same_build(app_state.get(t["name"]), entry["version"]) and dst.exists() and t["name"] not in bad_apps
                 and (not args.verify or _app_matches(dst, hashes[t["name"]]["files"], keeps))):
             ok(f"{t['title']} {entry['version']} — already on stick")
             continue
-        info(f"{t['title']} {entry['version']} → {_app_root(cfg, t)}/{t['name']}/")
+        info(f"{t['title']} {entry['version']} → {cfg.apps_root}/{t['name']}/")
         _planned("copy", f"{t['title']} {entry['version']}", src.stat().st_size)
         if args.dry_run:
             continue
-        new = root / f".{t['name']}.new"
+        new = app_root / f".{t['name']}.new"
         shutil.rmtree(new, ignore_errors=True)
         new.mkdir(parents=True)
         try:
@@ -2689,14 +2685,20 @@ def cmd_sync(cfg: Config, args) -> int:
             warn(f"ignoring an app name in the stick's state that isn't one: {name!r}")
             app_state.pop(name)
             continue
+        legacy_dir = _legacy_mac_app_dir(cfg, name, hashes)
+        if legacy_dir:
+            if _inside(mnt, legacy_dir, "app folder").is_dir():
+                kept_apps.append(name)
+            else:
+                app_state.pop(name)
+            continue
         if name not in off and not unknown and (state.get("apps_by") or {}).get(name) != me:
-            kept_apps.append(name)          # another PC's: this one just has no copy of it
+            kept_apps.append(name)
             continue
         info(f"removing app no longer in the manifest: {name}")
         _planned("remove", name)
         if not args.dry_run:
-            for root in (app_root, mnt / cfg.mac_root):
-                shutil.rmtree(_inside(root, name, "app folder"), ignore_errors=True)
+            shutil.rmtree(_inside(app_root, name, "app folder"), ignore_errors=True)
             app_state.pop(name)
 
     remove, kept = _stale_split(state, stale, {p["rel"]: p["name"] for p in placed}, off, me, unknown,
@@ -2763,13 +2765,35 @@ def cmd_sync(cfg: Config, args) -> int:
 PACK_META = "helix-boot-pack.json"
 OLD_PACK_META = "commander-rescue-pack.json"   # packs made before the rename
 PACK_FORMAT = 1
-BUNDLED = ["helix", "tools.toml", "install.sh", "refresh.sh", "theme.sh", "check.sh", "scripts/common.sh", "LICENSE"]
+BUNDLED = ["helix", "tools.toml", "install.sh", "refresh.sh", "theme.sh", "check.sh",
+           "scripts/common.sh", "scripts/pack-update.py", "LICENSE"]
 BUNDLED_MARK = "installer/.bundled"   # tells install.sh / refresh.sh to look for the pack beside them
 APP_REPO = "Commanderx-code/helix-boot"   # where HelixBoot.exe is released
 APP_EXE = "HelixBoot.exe"
 
 
 APP_UPDATE_FILE = "app-update.json"     # in the cache: the last look for a newer Helix Boot
+
+
+def online_pack(cfg: Config, base: str | None = None) -> Path:
+    script = REPO / "scripts" / "pack-update.py"
+    spec = importlib.util.spec_from_file_location("helix_pack_update", script)
+    updater = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(updater)
+        return updater.prepare_public_pack(cfg.cache / "public-packs", Path(base).expanduser().resolve() if base else None,
+                                           download)
+    except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as e:
+        raise RescueError(f"couldn't prepare the public HelixPack: {e}") from None
+
+
+def cmd_online_pack(cfg: Config, args) -> int:
+    # Shell installers capture the resulting pathname while leaving progress visible.
+    import contextlib
+    with contextlib.redirect_stdout(sys.stderr):
+        path = online_pack(cfg, args.base)
+    print(path)
+    return 0
 
 
 def app_update(cfg: Config, max_age: float = 6 * 3600, refresh: bool = False) -> dict:
@@ -2962,11 +2986,11 @@ def _from_its_source(tool: dict, entry: dict) -> bool:
 
 def _shareable(cfg: Config, tool: dict, entry: dict) -> str:
     """May a pack made to be shared carry this tool, of whatever kind, as the cache has it?
-    "yes" only when everything about it checks; otherwise why not: "no" (yours, or your own
-    build), "absent" (not in the cache), "elsewhere" (a download, but not from the project's source
+    "yes" only when everything about it checks; otherwise why not: "no" (personal or
+    publisher-only), "absent" (not in the cache), "elsewhere" (a download, but not from the project's source
     for it), "changed" (what is in the cache isn't what was downloaded, or can't be shown to be).
     Whatever can't be checked is left out: there is no way through this without a checksum."""
-    if tool.get("byo"):
+    if tool.get("byo") or tool.get("redistribute") is False:
         return "no"
     if not entry:
         return "absent"
@@ -3039,8 +3063,8 @@ def cmd_pack(cfg: Config, args) -> int:
             warn(f"left out, because what is in the cache isn't what was downloaded, or can't be shown to be: "
                  f"{', '.join(changed)}. `helix fetch --force <tool>` downloads it again.")
         cfg.tools = [t for t in cfg.tools if gate.get(t["name"]) == "yes"]
-        info("A public pack: the tools anyone can download, as the project ships them. Your own tools, "
-             "your local.toml and everything in byo/ stay at home.")
+        info("A public pack: tools the project bundles for sharing. Get publisher-only tools through an "
+             "online update. Your own tools, local.toml and everything in byo/ stay at home.")
     lock = kept if public else load_lock(cfg)       # (public: the very record the gate above read)
     placed, apps, missing = _plan(cfg, lock)
     for m in missing:
@@ -3119,8 +3143,8 @@ def cmd_pack(cfg: Config, args) -> int:
                              "size": p["src"].stat().st_size})
             for t, entry, src in apps:
                 _check_app_cache(entry, src)
-                base = f"stick/{_app_root(cfg, t)}/{t['name']}"
-                if zipfile.is_zipfile(src) and t.get("platform") != "mac":  # unpacked now, exactly as `sync` would
+                base = f"stick/{cfg.apps_root}/{t['name']}"
+                if zipfile.is_zipfile(src):  # unpacked now, exactly as `sync` would
                     with zipfile.ZipFile(src) as zs:
                         for m in _safe_zip_members(zs):
                             if m.is_dir():
@@ -3158,14 +3182,13 @@ def cmd_pack(cfg: Config, args) -> int:
             readme = BUNDLED_README.format(zip=out.name)
             if public:
                 readme = readme.replace("including your own tools. Keep it private.",
-                                        "with the tools anyone can download. It can be shared.")
+                                        "with the tools the project bundles for sharing.")
             zf.writestr("installer/README.txt", readme, zipfile.ZIP_DEFLATED)
             zf.writestr(PACK_META, json.dumps({
-                "format": PACK_FORMAT, "helix": __version__,
+                "format": PACK_FORMAT, "helix": __version__, "public": public,
                 "created": dt.datetime.now().isoformat(timespec="seconds"),
                 "iso_root": cfg.iso_root, "apps_root": cfg.apps_root, "isos": isos,
                 "apps": {t["name"]: e["version"] for t, e, _ in apps},
-                "app_roots": {t["name"]: _app_root(cfg, t) for t, _, _ in apps if _app_root(cfg, t) != cfg.apps_root},
                 "app_settings": {t["name"]: [str(pat) for pat in t["settings"]] for t, _, _ in apps if t.get("settings")},
                 # switched off by hand where the pack was made: unpack removes these from a stick that has them
                 "off": sorted(cfg.switched_off),
@@ -3185,7 +3208,7 @@ def cmd_pack(cfg: Config, args) -> int:
         folder = split_pack(out, int(float(args.split) * (1 << 30)))
         ok(f"In pieces, to upload or send: {folder} ({len(list(folder.glob('*.part*')))} pieces, a checksum, "
            "a README and a script that puts them together)")
-    info("Only what anyone can download is in it: it can be shared. To use it here:" if public else
+    info("The public pack is ready to share. To use it here:" if public else
          "It holds your own tools as well, so keep it somewhere private. To use it here:")
     info(f"  new stick:      ./install.sh --from {out}")
     info(f"  existing stick: ./refresh.sh --from {out}")
@@ -3283,20 +3306,15 @@ if [ ! -f "$pack" ]; then
   for n in @PIECES@; do cat "$pack.part$n"; done > "$pack"
 fi
 echo "Checking it arrived whole ..."
-if command -v sha256sum >/dev/null; then got=$(sha256sum "$pack" | cut -d" " -f1)
-else got=$(shasum -a 256 "$pack" | cut -d" " -f1); fi
+got=$(sha256sum "$pack" | cut -d" " -f1)
 want=$(cut -d" " -f1 SHA256.txt)
 if [ "$got" != "$want" ]; then
   echo "The pack is damaged: its checksum does not match SHA256.txt. Delete $pack and download the pieces again."
   exit 1
 fi
 echo "The pack is whole. The pieces can be deleted now."
-if [ "$(uname)" = Linux ]; then
-  unzip -o -q "$pack" 'installer/*'
-  echo "To make a stick (it ERASES the stick you pick):  installer/install.sh"
-else
-  echo "On a Mac: download HelixBoot-mac from the releases page, then  ./HelixBoot-mac-arm64 update --from $pack"
-fi
+unzip -o -q "$pack" 'installer/*'
+echo "To make a stick (it ERASES the stick you pick):  installer/install.sh"
 '''
 
 JOIN_README = '''Helix Boot pack, in @COUNT@ pieces
@@ -3305,7 +3323,7 @@ JOIN_README = '''Helix Boot pack, in @COUNT@ pieces
 1. Download every file in this folder into one folder of its own.
 
 2. Windows: double-click build-stick.cmd
-   Linux or Mac: sh build-stick.sh
+   Linux: sh build-stick.sh
 
    It joins the pieces into @PACK@, checks it against SHA256.txt, and on Windows starts
    the installer. Windows may warn about a downloaded script: More info, Run anyway.
@@ -3315,7 +3333,7 @@ By hand, if you would rather:
    Windows (Command Prompt in that folder):
        copy /b @PACK@.part* @PACK@
        certutil -hashfile @PACK@ SHA256
-   Linux or Mac:
+   Linux:
        cat @PACK@.part* > @PACK@
        sha256sum -c SHA256.txt
 
@@ -3330,7 +3348,7 @@ big enough for the pack. The pieces can be deleted once the pack checks out.
 
 def split_pack(pack: Path, piece: int = 2 << 30) -> Path:
     """A pack as pieces small enough to upload or send, in a folder beside it, with its checksum,
-    a README and scripts (Windows, Linux/Mac) that join the pieces, check the result and start
+    a README and scripts (Windows and Linux) that join the pieces, check the result and start
     the installer. Returns the folder."""
     if piece < (64 << 20):
         raise RescueError("pieces of at least 64 MB, please (--split takes a size in GiB: 2, or 0.5)")
@@ -3467,6 +3485,12 @@ def cmd_unpack(cfg: Config, args) -> int:
         names = set(zf.namelist())
         iso_root, apps_root = meta["iso_root"], meta["apps_root"]
         want_files = {i["rel"] for i in meta["isos"]}
+        # Treat images this PC cannot reproduce as coming from the pack, so a
+        # later refresh keeps these files and their menu entries.
+        from_pack = {i["rel"]: i.get("name") for i in meta["isos"] if i.get("local") is True}
+        packed_names = set(from_pack.values())
+        available = {t["name"] for t in cfg.enabled(kinds={"iso"})
+                     if t["name"] in packed_names and t["source"] == "local" and resolve(t, cfg)["path"].is_file()}
         head(f"Unpacking {Path(args.pack).name} (made {meta['created'][:10]}) to {mnt}"
              f"{'  (dry run)' if args.dry_run else ''}")
 
@@ -3514,7 +3538,7 @@ def cmd_unpack(cfg: Config, args) -> int:
 
         app_state = dict(state.get("apps", {}))
         app_root = _inside(mnt, apps_root, "apps folder")
-        roots = meta.get("app_roots", {})         # apps that go elsewhere than Apps: the Mac tools
+        roots = meta.get("app_roots", {})         # older packs could put apps in other folders
         keeps_by = meta.get("app_settings") if isinstance(meta.get("app_settings"), dict) else {}
         wrote_apps: set[str] = set()
         BLOCKED.clear()
@@ -3575,13 +3599,20 @@ def cmd_unpack(cfg: Config, args) -> int:
                 warn(f"ignoring an app name in the stick's state that isn't one: {name!r}")
                 app_state.pop(name)
                 continue
+            legacy_dir = _legacy_mac_app_dir(cfg, name, hashes)
+            if legacy_dir:
+                if _inside(mnt, legacy_dir, "app folder").is_dir():
+                    kept_apps.append(name)
+                else:
+                    app_state.pop(name)
+                continue
             if name not in off and not unknown and (state.get("apps_by") or {}).get(name) != me:
-                kept_apps.append(name)      # another PC's: the pack just doesn't have it
+                kept_apps.append(name)
                 continue
             info(f"removing app that isn't in this pack: {name}")
             _planned("remove", name)
             if not args.dry_run:
-                for root in {apps_root, cfg.mac_root, *roots.values()}:
+                for root in {apps_root, *roots.values()}:
                     shutil.rmtree(_inside(_inside(mnt, root, "apps folder"), name, "app folder"), ignore_errors=True)
                 app_state.pop(name)
 
@@ -3626,13 +3657,18 @@ def cmd_unpack(cfg: Config, args) -> int:
         vjson = _write_extras(cfg, mnt, state, extras, fresh_theme=meta.get("fresh_theme", False))
     tools = {**{rel: n for rel, n in (state.get("tools") or {}).items() if rel in kept},
              **{i["rel"]: i["name"] for i in meta["isos"] if i.get("name")}}
+    ownership = _put_by(state, me, want_files, {i["rel"] for i in todo}, kept,
+                        set(meta["apps"]), wrote_apps, kept_apps)
+    for rel, name in from_pack.items():
+        if name not in available:
+            ownership["by"][rel] = "pack"
     _finish(mnt, state_dir, want_files | set(kept), app_state, vjson, {
         "pack": meta["created"], "tools": tools, "mine_by": state.get("mine_by") or {},
         "images": {**{rel: sha for rel, sha in (state.get("images") or {}).items() if rel in kept},
                    **{i["rel"]: i["sha256"] for i in meta["isos"]}},
         **_still_damaged(state, mnt, {i["rel"] for i in todo} | (want_files if args.verify else set()),
                          wrote_apps, app_state),
-        **_put_by(state, me, want_files, {i["rel"] for i in todo}, kept, set(meta["apps"]), wrote_apps, kept_apps)})
+        **ownership})
     ok(f"Stick is up to date from the pack: {len(meta['isos'])} boot image(s), "
        f"{len(meta['apps']) - len(BLOCKED)} app(s).")
     if BLOCKED:
@@ -3643,12 +3679,9 @@ def cmd_unpack(cfg: Config, args) -> int:
 
 
 # ── Ventoy's layout, written directly ─────────────────────────────────────
-# Ventoy has an installer for Linux and for Windows, and none for macOS. What its installer
-# writes for an MBR disk is simple enough to write without it (format_ventoy_disk_mbr and
-# VentoyWorker.sh in its package): its boot code and core.img in the first MiB, the data
-# partition from sector 2048, and its 32 MiB VTOYEFI image last, on a 4 KiB boundary. The
-# image carries Secure Boot support as shipped. The boot test builds its disks with this, so
-# what it returns is booted on UEFI and BIOS in every CI run.
+# The boot test builds its disk images from Ventoy's Linux package. For an MBR disk,
+# Ventoy writes its boot code and core.img in the first MiB, the data partition from
+# sector 2048, and its 32 MiB VTOYEFI image last, on a 4 KiB boundary.
 VENTOY_EFI_SECTORS = 65536
 VENTOY_DATA_START = 2048
 
@@ -4989,14 +5022,17 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("pack", help="put the whole stick (and Ventoy) into one .zip for offline use")
     p.add_argument("output", nargs="?", help="where to write it (default: helix-boot-<version>-<date>.zip here)")
     p.add_argument("--public", action="store_true",
-                   help="only what anyone can download: your own files and builds (byo/, Lazarus PE) are left "
-                        "out, so the pack can be shared")
+                   help="make a shareable pack without personal builds or publisher-only tools")
     p.add_argument("--split", type=float, nargs="?", const=2.0, metavar="GiB",
                    help="also cut the pack into pieces of this size (2 if not said) in a folder beside it, "
                         "with a checksum, a README and a script that joins them: for uploading or sending")
     p.add_argument("--need-app", action="store_true",
                    help=f"fail, and write nothing, if the released {APP_EXE} is older than this Helix Boot")
     p.set_defaults(fn=cmd_pack)
+
+    p = sub.add_parser("online-pack", help="download or incrementally update the public HelixPack")
+    p.add_argument("--base", metavar="PACK", help="reuse files from this existing pack or Helix.zip wrapper")
+    p.set_defaults(fn=cmd_online_pack)
 
     p = sub.add_parser("unpack", help="fill a mounted Ventoy stick from a pack")
     p.add_argument("pack", help="the .zip made by `helix pack`")
@@ -5010,7 +5046,7 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(fn=cmd_unpack)
 
     p = sub.add_parser("self-update", help="replace a downloaded Helix Boot program (HelixBoot.sh, "
-                                           "HelixBoot-mac-arm64 …) with the latest release's, verified")
+                                           "HelixBoot-linux-x86_64) with the latest release's, verified")
     p.add_argument("--asset", required=True, help="the program's name in a release")
     p.add_argument("--program", required=True, help="the file to replace")
     p.set_defaults(fn=cmd_self_update)
@@ -5054,7 +5090,7 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(fn=cmd_theme)
 
     p = sub.add_parser("setting", help="print one of the [settings], for the scripts (e.g. stick_label)")
-    p.add_argument("name", choices=["stick_label", "iso_root", "apps_root", "mac_root"])
+    p.add_argument("name", choices=["stick_label", "iso_root", "apps_root"])
     p.set_defaults(fn=lambda cfg, a: print(getattr(cfg, a.name)) or 0)
 
     p = sub.add_parser("ventoy-path", help="print the extracted Ventoy folder")

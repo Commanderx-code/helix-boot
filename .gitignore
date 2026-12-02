@@ -19,3 +19,4 @@ commander-rescue-*.zip.part
 tests/boot/out/
 windows/version-info.txt
 tool-choices.json
+*.zip.sha256

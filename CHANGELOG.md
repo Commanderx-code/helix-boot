@@ -6,9 +6,26 @@ tagged releases also publish the Windows app.
 
 ## [Unreleased]
 
+### Added
+- Bring-your-own slots for UALinux Rescue Pack, EasyUEFI and Passware Kit Forensic.
+- The Files-page pack updater reuses unchanged files from an existing ZIP.
+- Windows and Linux installers can download or update a public HelixPack.
+- A first-run Linux script downloads and checks the official Helix Boot installer.
+
 ### Changed
+- Active@ Data Studio appears under Live Operating Systems.
+- Public packs leave out tools that require downloading from their publisher.
 - **The splash has the new logo**: the HB mark with the USB stick and DNA
   zipper now stands over the night landscape before the menu.
+
+### Fixed
+- Refresh keeps boot images supplied only by a private pack and clears stale
+  records for Mac utilities already deleted from the stick.
+
+### Removed
+- The macOS installer and updater are retired. New packs and sticks ship tools
+  for Windows PE and bootable recovery images. Existing Mac utilities stay on
+  the stick during an update, and older offline packs still work.
 
 ## [0.8.0] - 2026-11-09
 
