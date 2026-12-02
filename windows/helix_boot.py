@@ -42,6 +42,7 @@ from pathlib import Path
 import concurrent.futures  # noqa: F401
 import bisect  # noqa: F401
 import contextlib  # noqa: F401
+import copy  # noqa: F401
 import ctypes  # noqa: F401
 import email.utils  # noqa: F401
 import fnmatch  # noqa: F401

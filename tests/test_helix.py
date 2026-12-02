@@ -2757,6 +2757,206 @@ path = "byo/Legacy.zip"
         self.assertLess(cr._numbers("0.6.14"), cr._numbers("0.7.0"))
 
 
+FRIENDS_SHIPPED = """
+[[tool]]
+name = "produkey"
+title = "ProduKey"
+kind = "app"
+source = "url"
+url = "{base}/web/produkey.zip"
+entry = "ProduKey.exe"
+checksum = ["tofu"]
+enabled = false
+
+[[tool]]
+name = "windows11"
+title = "Windows 11 Setup"
+kind = "iso"
+category = "windows-pe"
+source = "local"
+byo = true
+path = "byo/windows11.iso"
+
+[[tool]]
+name = "memtest86"
+title = "PassMark MemTest86 Free"
+kind = "iso"
+category = "diagnostics"
+source = "local"
+byo = true
+path = "byo/memtest86.img"
+
+[[tool]]
+name = "kaspersky-rd"
+redistribute = false
+title = "Kaspersky Rescue Disk"
+kind = "iso"
+category = "rescue"
+enabled = false
+source = "url"
+url = "{base}/web/krd.iso"
+checksum = ["tofu"]
+"""
+
+FRIENDS_LOCAL = """
+[settings]
+theme = "theme-night"
+
+[overrides.produkey]
+enabled = true
+
+[overrides.windows11]
+enabled = false
+path = "{elsewhere}/Win11.iso"
+
+[overrides.memtest86]
+path = "byo/memtest86-pro.iso"
+
+[overrides.kaspersky-rd]
+enabled = true
+source = "local"
+path = "byo/krd.iso"
+
+[[tool]]
+name = "r-studio"
+title = "R-Studio"
+kind = "iso"
+category = "rescue"
+source = "local"
+byo = true
+path = "byo/r-studio.iso"
+
+[[tool]]
+name = "malwarebytes"
+title = "Malwarebytes"
+kind = "iso"
+category = "rescue"
+source = "local"
+byo = true
+path = "byo/malwarebytes.iso"
+enabled = false
+
+[[tool]]
+name = "far"
+title = "Far Manager"
+kind = "iso"
+category = "rescue"
+source = "local"
+path = "{elsewhere}/far.iso"
+"""
+
+
+class FriendsPackTests(Base):
+    """`helix pack --friends`: my tools, but with the settings and look the project ships."""
+
+    def setUp(self):
+        super().setUp()
+        manifest = (self.repo / "tools.toml").read_text().replace("[settings]\n", '[settings]\ntheme = "theme"\n', 1)
+        (self.repo / "tools.toml").write_text(manifest + FRIENDS_SHIPPED.format(base=BASE))
+        elsewhere = self.tmp / "elsewhere"                  # outside the repo, and there: only the rule leaves it out
+        elsewhere.mkdir()
+        (elsewhere / "far.iso").write_bytes(b"far iso")
+        (elsewhere / "Win11.iso").write_bytes(b"windows iso")
+        (self.repo / "local.toml").write_text(FRIENDS_LOCAL.format(elsewhere=elsewhere.as_posix()))
+        # the Tools window's choices are mine too: a friends pack ignores them
+        (self.repo / cr.CHOICES_FILE).write_text(json.dumps({"off": ["systemrescue"], "on": ["produkey"]}))
+        byo = self.repo / "byo"
+        (byo / "icons").mkdir(parents=True)
+        (byo / "icon-packs/mine").mkdir(parents=True)
+        for name in ("memtest86-pro.iso", "krd.iso", "r-studio.iso", "malwarebytes.iso"):
+            (byo / name).write_bytes(name.encode())
+        (byo / "splash.png").write_bytes(b"my splash")
+        (byo / "icons/r-studio.png").write_bytes(b"r-studio icon")
+        (byo / "icon-packs/mine/a.png").write_bytes(b"my icon pack")
+        for theme, marker in (("theme", "shipped.txt"), ("theme-night", "night.txt")):
+            (self.repo / theme).mkdir()
+            (self.repo / theme / marker).write_text(theme)
+        put("web/produkey.zip", zipped({"ProduKey.exe": b"MZ produkey"}))
+        self.cfg = cr.Config(repo=self.repo)
+        self.fetch()
+        self.fetch("systemrescue")                          # (switched off in the Tools window, so not fetched above)
+
+    def make(self, name, **flags):
+        out = self.tmp / name
+        rc, log = self.run_quiet(cr.cmd_pack, self.cfg, type("A", (), {"output": str(out), **flags})())
+        self.assertEqual(rc, 0, log)
+        with zipfile.ZipFile(out) as z:
+            return z.namelist(), json.loads(z.read(cr.PACK_META)), z.read("installer/README.txt").decode(), log
+
+    def test_friends_tools_follow_the_rules(self):
+        self.assertEqual(self.cfg.local_tools, {"r-studio", "malwarebytes", "far"})
+        self.assertEqual(self.cfg.local_overrides["memtest86"], {"path": "byo/memtest86-pro.iso"})
+        self.assertEqual(self.cfg.settings["theme"], "theme-night")
+        self.assertEqual(self.cfg.shipped_settings["theme"], "theme")
+        tools, outside = cr._friends_tools(self.cfg)
+        names = {t["name"] for t in tools}
+        for name in ("memtest86", "kaspersky-rd", "r-studio", "systemrescue", "lazarus-pe", "ventoy"):
+            self.assertIn(name, names)
+        for name in ("produkey", "windows11", "malwarebytes", "far"):
+            self.assertNotIn(name, names)
+        self.assertEqual(outside, ["Far Manager"])
+        self.assertTrue(all(t.get("enabled", True) for t in tools))
+        self.assertEqual(next(t for t in tools if t["name"] == "memtest86")["path"], "byo/memtest86-pro.iso")
+
+    def test_friends_pack_metadata(self):
+        here = os.getcwd()
+        os.chdir(self.tmp)
+        try:
+            rc, log = self.run_quiet(cr.cmd_pack, self.cfg, type("A", (), {"output": None, "friends": True})())
+        finally:
+            os.chdir(here)
+        self.assertEqual(rc, 0, log)
+        out = self.tmp / f"helix-boot-{cr.__version__}-{datetime.date.today().isoformat()}-friends.zip"
+        self.assertTrue(out.is_file(), log)
+        self.assertIn("left out of the friends pack, because their files are outside this folder: Far Manager", log)
+        with zipfile.ZipFile(out) as z:
+            meta = json.loads(z.read(cr.PACK_META))
+            readme = z.read("installer/README.txt").decode()
+        self.assertIs(meta["friends"], True)
+        self.assertIs(meta["public"], False)
+        self.assertEqual(meta["off"], [])
+        self.assertIn("with my tools, set up the way the project ships them. "
+                      "Don't share it beyond the people it was made for.", readme)
+        self.assertNotIn("Keep it private", readme)
+        packed = {i["name"] for i in meta["isos"]}
+        self.assertEqual(packed, {"systemrescue", "memtest86plus", "memtest86", "kaspersky-rd", "r-studio"})
+        self.assertIn("sysinternals", meta["apps"])
+        self.assertNotIn("produkey", meta["apps"])
+
+    def test_friends_pack_leaves_out_my_look(self):
+        names, meta, _, _ = self.make("friends.zip", friends=True)
+        theme = f"stick/{cr.THEME_SRC}"
+        self.assertNotIn(f"{theme}/mine/splash.png", names)
+        self.assertFalse([n for n in names if n.startswith(f"{theme}/icon-packs/mine/")])
+        self.assertIn(f"{theme}/mine/icons/r-studio.png", names)
+        self.assertIn(f"{theme}/shipped.txt", names)                    # the shipped theme, not my preset
+        self.assertNotIn(f"{theme}/night.txt", names)
+        self.assertFalse([n for n in names if "far.iso" in n or "Win11.iso" in n or "malwarebytes" in n])
+        self.assertEqual(self.cfg.settings["theme"], "theme-night")     # (the caller's configuration is untouched)
+
+    def test_public_and_personal_packs_unchanged(self):
+        names, meta, readme, _ = self.make("personal.zip")
+        theme = f"stick/{cr.THEME_SRC}"
+        self.assertIs(meta["friends"], False)
+        self.assertIs(meta["public"], False)
+        self.assertEqual(meta["off"], ["malwarebytes", "systemrescue", "windows11"])
+        self.assertIn(f"{theme}/mine/splash.png", names)
+        self.assertIn(f"{theme}/icon-packs/mine/a.png", names)
+        self.assertIn(f"{theme}/night.txt", names)
+        self.assertIn("Keep it private", readme)
+        self.assertTrue(any(n.endswith("far.iso") for n in names))
+        with unittest.mock.patch.object(cr, "_from_its_source", lambda t, e: True):
+            names, meta, _, _ = self.make("public.zip", public=True)
+        self.assertIs(meta["friends"], False)
+        self.assertIs(meta["public"], True)
+        self.assertFalse([n for n in names if "r-studio" in n or "memtest86-pro" in n])
+
+    def test_friends_and_public_cannot_be_asked_for_together(self):
+        with redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+            cr.main(["pack", "--friends", "--public"])
+        self.assertIn("not allowed with argument", err.getvalue())
+
+
 def fake_iso(platforms: list[int], efi_file: bool = False) -> bytes:
     """A minimal ISO: an El Torito catalog listing `platforms` (0 = BIOS, 0xEF = UEFI) and,
     optionally, EFI/BOOT/BOOTX64.EFI in the ISO 9660 tree."""

@@ -8,6 +8,7 @@ generated boot menu. Standard library only (Python 3.11+).
 from __future__ import annotations
 
 import argparse
+import copy
 import datetime as dt
 import fnmatch
 import hashlib
@@ -235,6 +236,8 @@ taskexplorer testdisk-mac vorta-arm vorta-intel
 """.split())
 
 CHOICES_FILE = "tool-choices.json"      # beside local.toml: what the app's Tools window was told
+# An override that sets any of these points a shipped tool at something of your own
+OWN_KEYS = frozenset({"path", "url", "page", "repo", "project", "source"})
 
 
 def _load_choices(repo: Path) -> dict:
@@ -297,6 +300,10 @@ class Config:
 
         local = repo / "local.toml"
         overrides: dict = {}
+        # As tools.toml ships them, before local.toml: a friends pack (`helix pack --friends`)
+        # takes the project's settings, and each tool on or off as the project has it.
+        self.shipped_settings = dict(data.get("settings", {}))
+        self.manifest_on = {t.get("name"): t.get("enabled", True) for t in data.get("tool", [])}
         if local.exists() and manifest is None:
             try:
                 ldata = tomllib.loads(local.read_text(encoding="utf-8"))
@@ -318,6 +325,9 @@ class Config:
             else:
                 tools.append(tool)
         ldata_tools = [tool for tool in ldata_tools if tool.get("name") not in retired]
+        # local.toml as written, before the saved choices below: what a friends pack goes by
+        self.local_overrides = {n: dict(o) for n, o in overrides.items()}
+        self.local_tools = {t.get("name") for t in ldata_tools}
         # Saved choices are applied on top of local.toml for tools that still exist.
         known = {t.get("name"): t for t in tools}
         retired.update(RETIRED_MAC_TOOLS)
@@ -335,7 +345,7 @@ class Config:
         # Tools that are yours and not the project's: added in local.toml, or pointed somewhere of
         # your own there. A pack made to be shared (`helix pack --public`) leaves them at home.
         self.own = ({t.get("name") for t in ldata_tools}
-                    | {n for n, o in overrides.items() if set(o) & {"path", "url", "page", "repo", "project", "source"}})
+                    | {n for n, o in overrides.items() if set(o) & OWN_KEYS})
 
         self.settings = data.get("settings", {})
         self.categories = {c["id"]: c for c in data.get("category", [])}
@@ -2028,9 +2038,11 @@ def _tools_txt(cfg: Config, placed: list[dict], apps: list[tuple]) -> bytes:
     return "\r\n".join(lines).encode("utf-8")
 
 
-def _stick_extras(cfg: Config, placed: list[dict], apps: list[tuple]) -> list[tuple[str, Path | bytes]]:
+def _stick_extras(cfg: Config, placed: list[dict], apps: list[tuple],
+                  friends: bool = False) -> list[tuple[str, Path | bytes]]:
     """The small files that go with the boot images: app launcher, theme, boot menu and
-    `kind = "file"` tools such as Ventoy's wimboot plugin."""
+    `kind = "file"` tools such as Ventoy's wimboot plugin. friends: leave out your own look
+    (byo/splash.png and byo/icon-packs), keeping the icons your tools need."""
     out: list[tuple[str, Path | bytes]] = []
     for c in cfg.categories.values():   # your own folders: a note in each, and a new stick has them too
         if c.get("user"):
@@ -2084,10 +2096,10 @@ def _stick_extras(cfg: Config, placed: list[dict], apps: list[tuple]) -> list[tu
                      f"(e.g. {name}, {w}x{h}); at boot that can stop other icons appearing. "
                      "Shrink them with: theme/build-theme.py --fit-icons")
         packs = cfg.repo / "byo" / "icon-packs"           # your own icon packs, beside the theme's
-        if packs.is_dir():
+        if packs.is_dir() and not friends:
             files.update({f"icon-packs/{f.relative_to(packs).as_posix()}": f for f in sorted(packs.glob("*/*"))
                           if f.is_file() and f.suffix in (".png", ".toml")})
-        if (cfg.repo / "byo" / "splash.png").is_file():   # your own picture before the menu
+        if (cfg.repo / "byo" / "splash.png").is_file() and not friends:   # your own picture before the menu
             files["mine/splash.png"] = cfg.repo / "byo" / "splash.png"
         splash = files.get("mine/splash.png") or files.get("splash.png")
         bar = SPLASH_BAR if "mine/splash.png" in files else _preset_meta(theme_src)["bar"]
@@ -3033,8 +3045,44 @@ def _shareable(cfg: Config, tool: dict, entry: dict) -> str:
         return "changed"
 
 
+def _friends_tools(cfg: Config) -> tuple[list[dict], list[str]]:
+    """What a friends pack carries: your tools as local.toml has them, the rest as tools.toml
+    ships them, with the Tools window's choices ignored. Also the titles of tools that are on
+    but whose files sit outside your folder, which the pack leaves out."""
+    tools, outside = [], []
+    for t in cfg.tools:
+        name = t["name"]
+        if name in cfg.local_tools or set(cfg.local_overrides.get(name, {})) & OWN_KEYS:
+            on, yours = cfg.shipped_on.get(name, True), True     # (local.toml's `enabled`, else tools.toml's)
+        else:
+            on, yours = cfg.manifest_on.get(name, True), False   # an override of `enabled` alone is your choice
+        if not on:
+            continue
+        if yours and t["source"] == "local" and t.get("path"):   # (other sources' `path` is a folder upstream)
+            if not (cfg.repo / Path(t["path"]).expanduser()).resolve().is_relative_to(cfg.repo.resolve()):
+                outside.append(t["title"])
+                continue
+        tools.append({**t, "enabled": True})
+    return tools, outside
+
+
 def cmd_pack(cfg: Config, args) -> int:
     public = bool(getattr(args, "public", False))
+    friends = bool(getattr(args, "friends", False))
+    if friends:
+        # Your tools, set up the way the project ships them: no "off" list (unpacking removes
+        # nothing from a friend's stick), the shipped settings and look, not yours. A copy, so
+        # the caller's configuration stays as it was.
+        cfg = copy.copy(cfg)
+        cfg.tools, outside = _friends_tools(cfg)
+        if outside:
+            warn(f"left out of the friends pack, because their files are outside this folder: {', '.join(outside)}")
+        cfg.switched_off = set()
+        cfg.settings = cfg.shipped_settings
+        cfg.iso_root = cfg.settings.get("iso_root", "ISO")
+        cfg.apps_root = cfg.settings.get("apps_root", "Apps")
+        info("A friends pack: your tools, with the settings the project ships. Your splash, icon packs, "
+             "settings and the tools you switched off stay at home.")
     if public:
         # Only what anyone can download, as the project ships it. So that nothing of yours can get
         # in by any road, the pack is planned by a configuration that has never seen your folder:
@@ -3071,8 +3119,8 @@ def cmd_pack(cfg: Config, args) -> int:
         warn(f"{m}: not fetched yet — run `helix fetch` (leaving it out of the pack)")
     if not placed:
         raise RescueError("nothing to pack yet — run `helix fetch` first")
-    out = Path(args.output or f"helix-boot-{__version__}-{dt.date.today().isoformat()}{'-public' if public else ''}.zip"
-               ).expanduser().resolve()
+    kind = "-public" if public else "-friends" if friends else ""
+    out = Path(args.output or f"helix-boot-{__version__}-{dt.date.today().isoformat()}{kind}.zip").expanduser().resolve()
     if out.suffix.lower() != ".zip":
         raise RescueError(f"{out.name}: a pack must end in .zip")
 
@@ -3155,7 +3203,7 @@ def cmd_pack(cfg: Config, args) -> int:
                                 shutil.copyfileobj(s, d, 8 << 20)
                 else:
                     _zip_file(zf, src, f"{base}/{src.name}")
-            extras = _stick_extras(cfg, placed, apps)
+            extras = _stick_extras(cfg, placed, apps, friends=friends)
             for rel, data in extras:
                 if isinstance(data, bytes):
                     zf.writestr(f"stick/{rel}", data, zipfile.ZIP_DEFLATED)
@@ -3183,9 +3231,13 @@ def cmd_pack(cfg: Config, args) -> int:
             if public:
                 readme = readme.replace("including your own tools. Keep it private.",
                                         "with the tools the project bundles for sharing.")
+            elif friends:
+                readme = readme.replace("including your own tools. Keep it private.",
+                                        "with my tools, set up the way the project ships them. "
+                                        "Don't share it beyond the people it was made for.")
             zf.writestr("installer/README.txt", readme, zipfile.ZIP_DEFLATED)
             zf.writestr(PACK_META, json.dumps({
-                "format": PACK_FORMAT, "helix": __version__, "public": public,
+                "format": PACK_FORMAT, "helix": __version__, "public": public, "friends": friends,
                 "created": dt.datetime.now().isoformat(timespec="seconds"),
                 "iso_root": cfg.iso_root, "apps_root": cfg.apps_root, "isos": isos,
                 "apps": {t["name"]: e["version"] for t, e, _ in apps},
@@ -3209,6 +3261,7 @@ def cmd_pack(cfg: Config, args) -> int:
         ok(f"In pieces, to upload or send: {folder} ({len(list(folder.glob('*.part*')))} pieces, a checksum, "
            "a README and a script that puts them together)")
     info("The public pack is ready to share. To use it here:" if public else
+         "It holds your own tools, so share it only with the people it was made for. To use it here:" if friends else
          "It holds your own tools as well, so keep it somewhere private. To use it here:")
     info(f"  new stick:      ./install.sh --from {out}")
     info(f"  existing stick: ./refresh.sh --from {out}")
@@ -5021,8 +5074,12 @@ def main(argv: list[str] | None = None) -> int:
 
     p = sub.add_parser("pack", help="put the whole stick (and Ventoy) into one .zip for offline use")
     p.add_argument("output", nargs="?", help="where to write it (default: helix-boot-<version>-<date>.zip here)")
-    p.add_argument("--public", action="store_true",
-                   help="make a shareable pack without personal builds or publisher-only tools")
+    which = p.add_mutually_exclusive_group()
+    which.add_argument("--public", action="store_true",
+                       help="make a shareable pack without personal builds or publisher-only tools")
+    which.add_argument("--friends", action="store_true",
+                       help="make a pack of your tools with the settings the project ships, to share with "
+                            "friends: no switched-off list, settings, splash or icon packs of yours")
     p.add_argument("--split", type=float, nargs="?", const=2.0, metavar="GiB",
                    help="also cut the pack into pieces of this size (2 if not said) in a folder beside it, "
                         "with a checksum, a README and a script that joins them: for uploading or sending")
