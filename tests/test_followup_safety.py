@@ -148,6 +148,12 @@ class TestDebianPathAndEarlyChecks(unittest.TestCase):
         self.assertEqual(entries, ["/usr/sbin", "/usr/bin", "/sbin", "/bin"])
 
     def test_online_pack_checks_sticks_before_downloading(self):
+        self.check_sticks_before_download("--online-pack")
+
+    def test_friends_pack_checks_sticks_before_downloading(self):
+        self.check_sticks_before_download("--friends-pack")
+
+    def check_sticks_before_download(self, option):
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)
             app = tmp / "app"
@@ -170,7 +176,7 @@ class TestDebianPathAndEarlyChecks(unittest.TestCase):
             stub(stubs / "swapon", "exit 0\n")
             stub(stubs / "lsblk", 'case "$*" in *-J*) echo \'{"blockdevices": []}\' ;; *) echo "/dev/sda disk" ;; esac\n')
             env = {**os.environ, "PATH": f"{stubs}:{os.environ['PATH']}", "NO_COLOR": "1", "HOME": str(tmp)}
-            r = subprocess.run([str(app / "install.sh"), "--online-pack"], capture_output=True, text=True,
+            r = subprocess.run([str(app / "install.sh"), option], capture_output=True, text=True,
                                env=env, stdin=subprocess.DEVNULL, timeout=60)
             self.assertNotEqual(r.returncode, 0)
             self.assertIn("no USB sticks found", r.stdout + r.stderr)

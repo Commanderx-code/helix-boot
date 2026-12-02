@@ -8,6 +8,7 @@
 #   ./HelixBoot.sh check [...]      read a stick back and find damaged or missing files (check --help)
 #   ./HelixBoot.sh helix [...]      the helix engine: list, check, fetch, pack, ...
 #   ./HelixBoot.sh online-pack [--base ZIP]   download or incrementally update a public pack
+#   ./HelixBoot.sh friends-pack [--base ZIP]   download or update the friends pack (sign-in)
 #   ./HelixBoot.sh self-update      get the latest release of this file, verified, in this one's place
 #   ./HelixBoot.sh --version
 #
@@ -79,7 +80,7 @@ run() {  # run <install|refresh> [options]: with the pack beside this file unles
   shift
   local -a from=()
   local base=$pack
-  if [[ -z $base && " $* " == *" --online-pack "* && -f $here/Helix.zip ]]; then base=$here/Helix.zip; fi
+  if [[ -z $base && (" $* " == *" --online-pack "* || " $* " == *" --friends-pack "*) && -f $here/Helix.zip ]]; then base=$here/Helix.zip; fi
   if [[ -n $base && " $* " != *" --from "* ]]; then from=(--from "$base"); fi
   exec "$app/$script.sh" "${from[@]}" "$@"
 }
@@ -87,18 +88,19 @@ run() {  # run <install|refresh> [options]: with the pack beside this file unles
 get_pack() {
   local base=$pack
   if [[ -z $base && -f $here/Helix.zip ]]; then base=$here/Helix.zip; fi
-  if (($# == 0)) && [[ -n $base ]]; then set -- --base "$base"; fi
+  if [[ -n $base && ($# -eq 0 || ($# -eq 1 && $1 == --friends)) ]]; then set -- "$@" --base "$base"; fi
   exec "$HELIX" online-pack "$@"
 }
 
 case ${1:-} in
   --version | -V) echo "Helix Boot $VERSION (HelixBoot.sh)"; exit 0 ;;
-  -h | --help) sed -n '2,18s/^# \{0,1\}//p' "$self"; exit 0 ;;
+  -h | --help) sed -n '2,19s/^# \{0,1\}//p' "$self"; exit 0 ;;
   install | refresh) cmd=$1; shift; run "$cmd" "$@" ;;
   theme) shift; exec "$app/theme.sh" "$@" ;;
   check) shift; exec "$app/check.sh" "$@" ;;
   helix) shift; exec "$HELIX" "$@" ;;
   online-pack) shift; get_pack "$@" ;;
+  friends-pack) shift; get_pack --friends "$@" ;;
   self-update) exec "$HELIX" self-update --asset HelixBoot.sh --program "$self" ;;
   '') ;;
   *) die "unknown command: $1 (try --help)" ;;
@@ -115,6 +117,7 @@ printf '  %s4)%s Check for tool updates       %s(no downloads)%s\n' "$B" "$X" "$
 printf '  %s5)%s Check a stick for damage     %s(reads it all back)%s\n' "$B" "$X" "$D" "$X"
 printf '  %s6)%s Update Helix Boot itself     %s(this file, from the latest release)%s\n' "$B" "$X" "$D" "$X"
 printf '  %s7)%s Download or update a public HelixPack\n' "$B" "$X"
+printf '  %s8)%s Download or update the friends pack   %s(needs a sign-in)%s\n' "$B" "$X" "$D" "$X"
 printf '  %sq)%s Quit\n\n' "$B" "$X"
 read -rp "  Choose: " pick
 case $pick in
@@ -125,6 +128,7 @@ case $pick in
   5) exec "$app/check.sh" ;;
   6) exec "$HELIX" self-update --asset HelixBoot.sh --program "$self" ;;
   7) get_pack ;;
+  8) get_pack --friends ;;
   *) exit 0 ;;
 esac
 exit 0
