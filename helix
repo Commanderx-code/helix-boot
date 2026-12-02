@@ -11,6 +11,7 @@ import argparse
 import copy
 import datetime as dt
 import fnmatch
+import getpass
 import hashlib
 import http.client
 import html
@@ -479,9 +480,26 @@ def _is_github_api(url: str) -> bool:
             and (u.path == api.path or u.path.startswith(api.path.rstrip("/") + "/")))
 
 
-def _request(url: str, headers: dict | None = None) -> urllib.request.Request:
+# The friends pack's sign-in goes here and nowhere else (the same prefix as scripts/pack-update.py's).
+PRIVATE_PREFIX = "https://helixtech.app/files/private/"
+
+
+class SignInFailed(RescueError):
+    """The private Files folder answered 401: a wrong, changed or withdrawn sign-in."""
+
+
+def _check_sign_in_url(url: str, auth: str | None) -> None:
+    if auth is not None and not url.startswith(PRIVATE_PREFIX):
+        raise RescueError("a sign-in is only sent to the private Files folder")
+
+
+def _request(url: str, headers: dict | None = None, auth: str | None = None) -> urllib.request.Request:
+    _check_sign_in_url(url, auth)
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, **(headers or {})})
-    if os.environ.get("GITHUB_TOKEN") and _is_github_api(url):
+    if auth is not None:
+        # unredirected: urllib drops it when it follows a redirect, wherever that goes
+        req.add_unredirected_header("Authorization", auth)
+    elif os.environ.get("GITHUB_TOKEN") and _is_github_api(url):
         # unredirected: urllib doesn't pass it on if GitHub redirects elsewhere
         req.add_unredirected_header("Authorization", f"Bearer {os.environ['GITHUB_TOKEN']}")
     return req
@@ -630,7 +648,7 @@ def _sf_mirrors(url: str) -> list[tuple[str, str, bool]]:
     return [("", url, True), *((m, f"{url}{sep}use_mirror={m}", True) for m in SF_MIRRORS), ("", url, False)]
 
 
-def download(url: str, dest: Path) -> None:
+def download(url: str, dest: Path, auth: str | None = None) -> None:
     """Download to dest, resuming a previous .part file when the server allows it.
 
     Server errors (5xx), timeouts and dropped connections are retried a few
@@ -638,12 +656,16 @@ def download(url: str, dest: Path) -> None:
     stalls part-way is picked up again from where it stopped. A SourceForge
     mirror that is slow, or hasn't got the file, is left for another one, which
     carries on from the same byte; the checks after the download still apply.
+
+    auth, an Authorization value, is only sent to the private Files folder, never to a mirror
+    or a redirect. A 401 raises SignInFailed and keeps the .part file to resume from.
     """
-    places, stalls = _sf_mirrors(url), 0
+    _check_sign_in_url(url, auth)
+    places, stalls = ([("", url, False)] if auth is not None else _sf_mirrors(url)), 0
     while True:
         mirror, at, give_up_slow = places[0]
         try:
-            return _download_once(at, dest, slow=give_up_slow)
+            return _download_once(at, dest, slow=give_up_slow, auth=auth)
         except _SlowMirror as e:
             places = [p for p in places[1:] if not (p[0] and e.host.startswith(p[0]))]   # not the same one again
             warn(f"slow download mirror ({e}) — trying {places[0][0] or 'another one'}")
@@ -660,18 +682,21 @@ def download(url: str, dest: Path) -> None:
             warn(f"download mirror {mirror}: {e} — trying {places[0][0] or 'another one'}")
 
 
-def _download_once(url: str, dest: Path, slow: bool = False) -> None:
+def _download_once(url: str, dest: Path, slow: bool = False, auth: str | None = None) -> None:
     part = dest.with_name(dest.name + ".part")
     have = part.stat().st_size if part.exists() else 0
     headers = {"Range": f"bytes={have}-"} if have else {}
     for attempt, delay in enumerate((*RETRY_DELAYS, None)):
         try:
-            resp = urllib.request.urlopen(_request(url, headers), timeout=60)
+            resp = urllib.request.urlopen(_request(url, headers, auth=auth), timeout=60)
             break
         except urllib.error.HTTPError as e:
             if e.code == 416 and have:  # .part already complete
                 os.replace(part, dest)
                 return
+            if e.code == 401:           # the .part file is untouched: the next sign-in resumes it
+                e.close()
+                raise SignInFailed(f"the sign-in was not accepted (HTTP 401 from {url})") from None
             err = f"HTTP {e.code} from {url}"
             if e.code < 500:
                 raise RescueError(f"download failed: {err}") from None
@@ -2787,23 +2812,159 @@ APP_EXE = "HelixBoot.exe"
 APP_UPDATE_FILE = "app-update.json"     # in the cache: the last look for a newer Helix Boot
 
 
-def online_pack(cfg: Config, base: str | None = None) -> Path:
+SIGN_IN_TRIES = 3     # sign-ins asked for before the friends pack gives up
+
+
+def _pack_updater():
+    """scripts/pack-update.py, loaded as a module."""
     script = REPO / "scripts" / "pack-update.py"
     spec = importlib.util.spec_from_file_location("helix_pack_update", script)
     updater = importlib.util.module_from_spec(spec)
     try:
         spec.loader.exec_module(updater)
-        return updater.prepare_public_pack(cfg.cache / "public-packs", Path(base).expanduser().resolve() if base else None,
-                                           download)
+    except OSError as e:
+        raise RescueError(f"couldn't load the pack updater: {e}") from None
+    return updater
+
+
+def friends_file() -> Path:
+    """Where the friends pack's sign-in is kept."""
+    if os.name == "nt":
+        return Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / "HelixBoot" / "friends.json"
+    xdg = os.environ.get("XDG_CONFIG_HOME", "")
+    return (Path(xdg) if os.path.isabs(xdg) else Path.home() / ".config") / "helix-boot" / "friends.json"
+
+
+def load_friends_sign_in() -> tuple[str, str] | None:
+    """The saved (user, password), or None: a missing, broken or unreadable file just means asking."""
+    try:
+        saved = json.loads(friends_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    user, password = (saved.get("user"), saved.get("password")) if isinstance(saved, dict) else (None, None)
+    if not (isinstance(user, str) and isinstance(password, str) and user and ":" not in user):
+        return None
+    return user, password
+
+
+def save_friends_sign_in(user: str, password: str) -> None:
+    """Keep the sign-in for next time, readable only by you. The file is created 0600 (never
+    written first and narrowed after) and then moved over the old one."""
+    path = friends_file()
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.unlink(missing_ok=True)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"user": user, "password": password}, f)
+            f.write("\n")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def forget_friends_sign_in() -> None:
+    try:
+        friends_file().unlink(missing_ok=True)
+    except OSError as e:
+        raise RescueError(f"couldn't forget the friends pack sign-in: {e.strerror}") from None
+
+
+def _friends_pack(cfg: Config, updater, base: Path | None, ask) -> Path:
+    """Sign in and prepare the friends pack. A refused sign-in is forgotten and asked for again;
+    a download it cut short keeps its .part file, so the next try resumes it."""
+    pair, fresh, asked = load_friends_sign_in(), False, 0
+    while True:
+        if not pair:
+            if asked == SIGN_IN_TRIES:
+                raise SignInFailed(f"the friends pack sign-in was refused {SIGN_IN_TRIES} times; "
+                                   "run this again to retry (the download resumes)")
+            asked += 1
+            pair, fresh = (ask() if ask else None), True
+            if not pair:
+                raise RescueError("the friends pack needs a sign-in")
+        try:
+            return _signed_in_pack(cfg, updater, base, pair, save=fresh)
+        except (updater.SignInNeeded, SignInFailed):
+            forget_friends_sign_in()
+            warn("the friends pack sign-in was not accepted")
+            pair = None
+
+
+def _signed_in_pack(cfg: Config, updater, base: Path | None, pair: tuple[str, str], save: bool) -> Path:
+    """One try at the friends pack with this sign-in, saving it (when asked to) once a request
+    has gone through: before a long download starts, so an interrupted one doesn't ask again."""
+    def keep() -> None:
+        nonlocal save
+        if save:
+            save = False
+            try:
+                save_friends_sign_in(*pair)
+            except OSError as e:
+                warn(f"couldn't save the friends pack sign-in: {e.strerror}")
+
+    def signed_in_download(url: str, dest: Path, auth: str | None = None) -> None:
+        keep()          # the catalog came back, so the sign-in works
+        download(url, dest, auth=auth)
+
+    path = updater.prepare_pack(cfg.cache / "friends-packs", base, signed_in_download,
+                                channel="friends", auth=updater.basic_auth(*pair))
+    keep()
+    return path
+
+
+def online_pack(cfg: Config, base: str | None = None, channel: str = "public", ask=None) -> Path:
+    """The current public or friends HelixPack in the cache. ask() -> (user, password) or None:
+    how the friends pack gets a sign-in when there is no saved one, or it was refused."""
+    updater = _pack_updater()
+    start = Path(base).expanduser().resolve() if base else None
+    try:
+        if channel == "friends":
+            return _friends_pack(cfg, updater, start, ask)
+        return updater.prepare_public_pack(cfg.cache / "public-packs", start, download)
     except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as e:
-        raise RescueError(f"couldn't prepare the public HelixPack: {e}") from None
+        raise RescueError(f"couldn't prepare the {channel} HelixPack: {e}") from None
+
+
+def _terminal_sign_in() -> tuple[str, str] | None:
+    """Ask for the friends pack sign-in on the terminal, even when stdin is a pipe. No terminal
+    at all (cron, a pipe with no session): fail at once rather than wait for input."""
+    tty = None
+    if not _isatty(sys.stdin):
+        try:
+            if os.name == "nt":
+                raise OSError("no console")
+            tty = open("/dev/tty", "r+b", buffering=0)
+        except OSError:
+            raise RescueError("the friends pack needs a sign-in: run this in a terminal") from None
+    try:
+        if tty:
+            tty.write(b"The friends pack needs a sign-in.\nUser name: ")
+            user = tty.readline().decode("utf-8", "replace")
+        else:
+            print("The friends pack needs a sign-in.", file=sys.stderr)
+            user = input("User name: ")
+        user = user.strip()
+        return (user, getpass.getpass("Password: ")) if user else None
+    except EOFError:
+        return None
+    finally:
+        if tty:
+            tty.close()
 
 
 def cmd_online_pack(cfg: Config, args) -> int:
     # Shell installers capture the resulting pathname while leaving progress visible.
     import contextlib
     with contextlib.redirect_stdout(sys.stderr):
-        path = online_pack(cfg, args.base)
+        if args.forget_sign_in:
+            forget_friends_sign_in()
+            ok("Forgot the friends pack sign-in.")
+            if not args.friends:
+                return 0
+        path = online_pack(cfg, args.base, "friends" if args.friends else "public", ask=_terminal_sign_in)
     print(path)
     return 0
 
@@ -5087,8 +5248,12 @@ def main(argv: list[str] | None = None) -> int:
                    help=f"fail, and write nothing, if the released {APP_EXE} is older than this Helix Boot")
     p.set_defaults(fn=cmd_pack)
 
-    p = sub.add_parser("online-pack", help="download or incrementally update the public HelixPack")
+    p = sub.add_parser("online-pack", help="download or incrementally update the public (or friends) HelixPack")
     p.add_argument("--base", metavar="PACK", help="reuse files from this existing pack or Helix.zip wrapper")
+    p.add_argument("--friends", action="store_true",
+                   help="the friends pack instead: asks for a sign-in the first time and remembers it")
+    p.add_argument("--forget-sign-in", action="store_true",
+                   help="forget the saved friends pack sign-in (on its own: just that)")
     p.set_defaults(fn=cmd_online_pack)
 
     p = sub.add_parser("unpack", help="fill a mounted Ventoy stick from a pack")

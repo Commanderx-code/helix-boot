@@ -20,6 +20,8 @@ import threading
 import sys
 import unittest
 import unittest.mock
+import urllib.error
+import urllib.request
 import zipfile
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -3697,6 +3699,259 @@ class TestReviewFixes(Base):
         self.assertTrue((dest / "chrome.png").is_file())
         self.assertIn("Name=Test", (dest / "PATheme.ini").read_text())
         self.assertFalse((dest / "keep").exists())
+
+
+class FriendsSignInTests(unittest.TestCase):
+    """The friends pack: a sign-in that only goes to the private Files folder, is kept 0600,
+    asked for again when it's refused, and never left to hang without a terminal."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="helix-friends-"))
+        env = unittest.mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.tmp / "config"),
+                                                    "APPDATA": str(self.tmp / "appdata")})
+        env.start()
+        self.addCleanup(env.stop)
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.cfg = type("Cfg", (), {"cache": self.tmp / "cache"})()
+        self.updater = cr._pack_updater()
+        p = unittest.mock.patch.object(cr, "_pack_updater", lambda: self.updater)
+        p.start()
+        self.addCleanup(p.stop)
+
+    @staticmethod
+    def refused(*a, **kw):
+        raise urllib.error.HTTPError(cr.PRIVATE_PREFIX + "x", 401, "Unauthorized", {}, None)
+
+    def quiet(self, fn, *a, **kw):
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(out):
+            try:
+                return fn(*a, **kw), out.getvalue()
+            except Exception as e:
+                e.output = out.getvalue()
+                raise
+
+    def test_prefix_matches_the_updater(self):
+        self.assertEqual(cr.PRIVATE_PREFIX, self.updater.PRIVATE_PREFIX)
+
+    def test_auth_header_is_unredirected_and_private_only(self):
+        req = cr._request(cr.PRIVATE_PREFIX + "x", auth="Basic a")
+        self.assertEqual(req.unredirected_hdrs.get("Authorization"), "Basic a")
+        self.assertNotIn("Authorization", req.headers)
+        moved = urllib.request.HTTPRedirectHandler().redirect_request(
+            req, None, 302, "Found", {}, "https://elsewhere.example/x")
+        self.assertFalse(moved.has_header("Authorization"))
+        for url in ("https://example.com/files/private/x", "http://helixtech.app/files/private/x",
+                    "https://helixtech.app/files/private.example.com/x", "https://helixtech.app/files/x"):
+            with self.subTest(url=url):
+                with self.assertRaises(cr.RescueError) as e:
+                    cr._request(url, auth="Basic secret")
+                self.assertNotIn("secret", str(e.exception))
+                with self.assertRaises(cr.RescueError), unittest.mock.patch("urllib.request.urlopen") as op:
+                    cr.download(url, self.tmp / "x.zip", auth="Basic secret")
+                op.assert_not_called()
+        self.assertFalse(cr._request(cr.PRIVATE_PREFIX + "x").has_header("Authorization"))
+
+    def test_401_keeps_part_and_raises_sign_in_failed(self):
+        dest = self.tmp / "pack.zip"
+        part = dest.with_name(dest.name + ".part")
+        part.write_bytes(b"0123456789")
+        seen = []
+
+        def urlopen(req, timeout=None):
+            seen.append(req)
+            self.refused()
+
+        with unittest.mock.patch("urllib.request.urlopen", urlopen):
+            with self.assertRaises(cr.SignInFailed) as e:
+                self.quiet(cr.download, cr.PRIVATE_PREFIX + "pack.zip", dest, auth="Basic c2VjcmV0")
+        self.assertIsInstance(e.exception, cr.RescueError)
+        self.assertNotIn("c2VjcmV0", str(e.exception))
+        self.assertEqual(part.read_bytes(), b"0123456789")
+        self.assertFalse(dest.exists())
+        self.assertEqual(len(seen), 1)                      # no retries of a refused sign-in
+        self.assertEqual(seen[0].get_header("Range"), "bytes=10-")
+        self.assertEqual(seen[0].unredirected_hdrs.get("Authorization"), "Basic c2VjcmV0")
+
+    def test_saved_sign_in_round_trip_and_mode(self):
+        f = cr.friends_file()
+        self.assertEqual(f, self.tmp / "config" / "helix-boot" / "friends.json")
+        self.assertIsNone(cr.load_friends_sign_in())
+        old = os.umask(0)
+        try:
+            cr.save_friends_sign_in("amy", "pa:ss wörd")
+            if os.name == "posix":
+                self.assertEqual(f.stat().st_mode & 0o777, 0o600)
+                f.chmod(0o644)                      # a file that was left readable is replaced, not reused
+                cr.save_friends_sign_in("amy", "pa:ss wörd")
+                self.assertEqual(f.stat().st_mode & 0o777, 0o600)
+        finally:
+            os.umask(old)
+        self.assertEqual(cr.load_friends_sign_in(), ("amy", "pa:ss wörd"))
+        self.assertEqual(sorted(p.name for p in f.parent.iterdir()), ["friends.json"])
+        cr.forget_friends_sign_in()
+        self.assertFalse(f.exists())
+        cr.forget_friends_sign_in()                 # nothing to forget is fine
+        self.assertIsNone(cr.load_friends_sign_in())
+
+    def test_broken_sign_in_file_means_none(self):
+        f = cr.friends_file()
+        f.parent.mkdir(parents=True)
+        for text in ("{", "[]", '{"user":"a"}', '{"user":"a","password":5}', '{"user":"","password":"p"}',
+                     '{"user":"a:b","password":"p"}', b"\xff\xfe"):
+            with self.subTest(text=text):
+                f.write_bytes(text if isinstance(text, bytes) else text.encode())
+                self.assertIsNone(cr.load_friends_sign_in())
+        f.unlink()
+        f.mkdir()                                   # unreadable as a file: an OSError
+        self.assertIsNone(cr.load_friends_sign_in())
+
+    def test_online_pack_reasks_after_401_then_saves(self):
+        answers = iter([("amy", "wrong"), ("amy", "right")])
+        ask = unittest.mock.Mock(side_effect=lambda: next(answers))
+        calls = []
+
+        def prepare_pack(cache, base, download, channel="public", auth=None, source=None):
+            calls.append((cache, channel, auth))
+            if len(calls) == 1:
+                raise self.updater.SignInNeeded("the private Files folder did not accept the sign-in")
+            return cache / "friends.zip"
+
+        self.updater.prepare_pack = prepare_pack
+        got, out = self.quiet(cr.online_pack, self.cfg, None, channel="friends", ask=ask)
+        self.assertEqual(got, self.cfg.cache / "friends-packs" / "friends.zip")
+        self.assertEqual(ask.call_count, 2)
+        self.assertEqual([c[1] for c in calls], ["friends", "friends"])
+        self.assertEqual([c[0] for c in calls], [self.cfg.cache / "friends-packs"] * 2)
+        self.assertEqual(calls[1][2], self.updater.basic_auth("amy", "right"))
+        self.assertEqual(cr.load_friends_sign_in(), ("amy", "right"))
+        self.assertNotIn("wrong", out)
+
+    def test_saved_sign_in_is_used_then_forgotten_when_refused(self):
+        cr.save_friends_sign_in("amy", "old")
+        ask = unittest.mock.Mock(return_value=("amy", "new"))
+
+        def prepare_pack(cache, base, download, channel="public", auth=None, source=None):
+            if auth == self.updater.basic_auth("amy", "old"):
+                raise self.updater.SignInNeeded("refused")
+            return cache / "friends.zip"
+
+        self.updater.prepare_pack = prepare_pack
+        self.quiet(cr.online_pack, self.cfg, None, channel="friends", ask=ask)
+        self.assertEqual(ask.call_count, 1)
+        self.assertEqual(cr.load_friends_sign_in(), ("amy", "new"))
+        ask.reset_mock()
+        self.quiet(cr.online_pack, self.cfg, None, channel="friends", ask=ask)
+        ask.assert_not_called()                     # the saved one works: no question
+
+    def test_sign_in_is_saved_once_the_catalog_answers(self):
+        # an interrupted multi-GiB download mustn't mean typing the password again next time
+        ask = unittest.mock.Mock(return_value=("amy", "right"))
+
+        def prepare_pack(cache, base, download, channel="public", auth=None, source=None):
+            self.assertIsNone(cr.load_friends_sign_in())
+            download(cr.PRIVATE_PREFIX + "pack.zip", cache / "pack.zip", auth=auth)
+
+        def interrupted(req, timeout=None):
+            self.assertEqual(cr.load_friends_sign_in(), ("amy", "right"))
+            raise KeyboardInterrupt
+
+        self.updater.prepare_pack = prepare_pack
+        with unittest.mock.patch("urllib.request.urlopen", interrupted), self.assertRaises(KeyboardInterrupt):
+            self.quiet(cr.online_pack, self.cfg, None, channel="friends", ask=ask)
+        self.assertEqual(cr.load_friends_sign_in(), ("amy", "right"))
+
+    def test_online_pack_three_failures_stop(self):
+        ask = unittest.mock.Mock(return_value=("amy", "hunter2"))
+
+        def prepare_pack(cache, base, download, channel="public", auth=None, source=None):
+            cache.mkdir(parents=True, exist_ok=True)
+            download(cr.PRIVATE_PREFIX + "pack.zip", cache / "pack.zip", auth=auth)
+
+        self.updater.prepare_pack = prepare_pack
+        with unittest.mock.patch("urllib.request.urlopen", self.refused), self.assertRaises(cr.RescueError) as e:
+            self.quiet(cr.online_pack, self.cfg, None, channel="friends", ask=ask)
+        self.assertEqual(ask.call_count, 3)
+        self.assertIn("sign-in", str(e.exception))
+        secret = self.updater.basic_auth("amy", "hunter2")
+        for text in (str(e.exception), e.exception.output):
+            self.assertNotIn("hunter2", text)
+            self.assertNotIn(secret.split()[1], text)
+        self.assertIsNone(cr.load_friends_sign_in())
+
+    def test_no_answer_means_no_friends_pack(self):
+        self.updater.prepare_pack = unittest.mock.Mock()
+        for ask in (None, lambda: None):
+            with self.subTest(ask=ask), self.assertRaises(cr.RescueError) as e:
+                cr.online_pack(self.cfg, None, channel="friends", ask=ask)
+            self.assertEqual(str(e.exception), "the friends pack needs a sign-in")
+        self.updater.prepare_pack.assert_not_called()
+
+    def test_no_terminal_fails_fast(self):
+        env = {**os.environ, "HOME": str(self.tmp / "home"), "HELIX_CACHE": str(self.tmp / "cache")}
+        r = subprocess.run([sys.executable, str(ROOT / "helix"), "online-pack", "--friends"],
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10,
+                           start_new_session=True, env=env)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("the friends pack needs a sign-in: run this in a terminal", r.stderr)
+        self.assertFalse(cr.friends_file().exists())
+
+    @unittest.skipUnless(os.name == "posix", "a pseudo-terminal")
+    def test_piped_stdin_still_asks_on_the_terminal(self):
+        # stdin a pipe, but a terminal to type on: the prompt goes to /dev/tty, the password unechoed
+        driver = r"""
+import importlib.machinery, importlib.util, os, pty, sys, time
+pid, fd = pty.fork()
+if pid == 0:
+    loader = importlib.machinery.SourceFileLoader("helix", sys.argv[1])
+    spec = importlib.util.spec_from_loader("helix", loader)
+    cr = importlib.util.module_from_spec(spec)
+    loader.exec_module(cr)
+    sys.stdin = open(os.devnull)
+    got = cr._terminal_sign_in()
+    os.write(1, f"GOT {got[0]} {len(got[1])}\n".encode())
+    os._exit(0)
+out, end = b"", time.time() + 8
+for want, answer in ((b"User name: ", b"amy\n"), (b"Password: ", b"s3cret\n"), (b"GOT", b"")):
+    while want not in out and time.time() < end:
+        try:
+            out += os.read(fd, 1024)
+        except OSError:
+            break
+    os.write(fd, answer)
+os.waitpid(pid, 0)
+sys.stdout.write(out.decode())
+"""
+        r = subprocess.run([sys.executable, "-c", driver, str(ROOT / "helix")], capture_output=True,
+                           text=True, timeout=20, stdin=subprocess.DEVNULL)
+        self.assertIn("User name: amy", r.stdout, r.stderr)
+        self.assertIn("GOT amy 6", r.stdout, r.stderr)
+        self.assertNotIn("s3cret", r.stdout)
+
+    def test_forget_sign_in_on_its_own(self):
+        cr.save_friends_sign_in("amy", "pw")
+        with unittest.mock.patch.dict(os.environ, {"HELIX_CACHE": str(self.tmp / "cache")}):
+            self.updater.prepare_pack = unittest.mock.Mock()
+            self.updater.prepare_public_pack = unittest.mock.Mock()
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = cr.main(["online-pack", "--forget-sign-in"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(out.getvalue(), "")        # stdout is only ever a pack's path
+        self.assertIn("Forgot", err.getvalue())
+        self.assertFalse(cr.friends_file().exists())
+        self.updater.prepare_pack.assert_not_called()
+        self.updater.prepare_public_pack.assert_not_called()
+
+    def test_public_online_pack_unchanged(self):
+        self.updater.prepare_public_pack = unittest.mock.Mock(return_value=self.tmp / "public.zip")
+        self.updater.prepare_pack = unittest.mock.Mock()
+        ask = unittest.mock.Mock()
+        self.assertEqual(cr.online_pack(self.cfg, None, ask=ask), self.tmp / "public.zip")
+        self.updater.prepare_public_pack.assert_called_once_with(self.cfg.cache / "public-packs", None, cr.download)
+        self.updater.prepare_pack.assert_not_called()
+        ask.assert_not_called()
+        self.assertFalse(cr.friends_file().exists())
 
 
 if __name__ == "__main__":
