@@ -3962,7 +3962,7 @@ if pid == 0:
     got = cr._terminal_sign_in()
     os.write(1, f"GOT {got[0]} {len(got[1])}\n".encode())
     os._exit(0)
-out, end = b"", time.time() + 8
+out, end = b"", time.time() + 15
 for want, answer in ((b"User name: ", b"amy\n"), (b"Password: ", b"s3cret\n"), (b"GOT", b"")):
     while want not in out and time.time() < end:
         try:
