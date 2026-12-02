@@ -2,7 +2,9 @@
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
+import tempfile
 import unittest
 import zipfile
 from pathlib import Path
@@ -124,6 +126,55 @@ class TestFollowupSafety(fixtures.Base):
         with self.assertRaisesRegex(cr.RescueError, "cached app checksum changed"):
             fixtures.TestPack.pack(self)
         self.assertFalse((self.tmp / "pack.zip").exists())
+
+
+class TestDebianPathAndEarlyChecks(unittest.TestCase):
+    ROOT = fixtures.ROOT
+
+    def path_after_sourcing(self, path):
+        r = subprocess.run(["env", "-i", f"PATH={path}", "bash", "-c", 'source scripts/common.sh; printf %s "$PATH"'],
+                           cwd=self.ROOT, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.split(":")
+
+    def test_common_adds_sbin_to_path(self):
+        entries = self.path_after_sourcing("/usr/bin:/bin")
+        self.assertIn("/usr/sbin", entries)
+        self.assertIn("/sbin", entries)
+        self.assertEqual(entries[0], "/usr/bin")
+
+    def test_sbin_is_not_added_twice(self):
+        entries = self.path_after_sourcing("/usr/sbin:/usr/bin:/sbin:/bin")
+        self.assertEqual(entries, ["/usr/sbin", "/usr/bin", "/sbin", "/bin"])
+
+    def test_online_pack_checks_sticks_before_downloading(self):
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            app = tmp / "app"
+            (app / "scripts").mkdir(parents=True)
+            shutil.copy2(self.ROOT / "install.sh", app / "install.sh")
+            shutil.copy2(self.ROOT / "scripts/common.sh", app / "scripts/common.sh")
+            marker = tmp / "downloaded"
+            stubs = tmp / "bin"
+            stubs.mkdir()
+
+            def stub(path, body):
+                path.write_text("#!/bin/sh\n" + body)
+                path.chmod(0o755)
+
+            stub(app / "helix", f'if [ "$1" = online-pack ]; then : > "{marker}"; fi\n')
+            stub(stubs / "python3", "exit 0\n")
+            stub(stubs / "sudo", "exit 0\n")
+            stub(stubs / "parted", "exit 0\n")
+            stub(stubs / "findmnt", "echo '/dev/sda1 ext4 uuid'\n")
+            stub(stubs / "swapon", "exit 0\n")
+            stub(stubs / "lsblk", 'case "$*" in *-J*) echo \'{"blockdevices": []}\' ;; *) echo "/dev/sda disk" ;; esac\n')
+            env = {**os.environ, "PATH": f"{stubs}:{os.environ['PATH']}", "NO_COLOR": "1", "HOME": str(tmp)}
+            r = subprocess.run([str(app / "install.sh"), "--online-pack"], capture_output=True, text=True,
+                               env=env, stdin=subprocess.DEVNULL, timeout=60)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("no USB sticks found", r.stdout + r.stderr)
+            self.assertFalse(marker.exists(), "the pack was downloaded before the stick check")
 
 
 class TestVmDiskState(unittest.TestCase):

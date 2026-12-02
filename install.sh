@@ -75,6 +75,15 @@ fi
 need sudo
 ((gpt)) && need parted  # Ventoy can only make GPT sticks with parted
 
+# ── 0. Check the disks before any big download ──────────────────────────
+mapfile -t sticks < <(usb_disks)
+protected_list=$(system_disks) || die "cannot determine the system disks; refusing to install"
+mapfile -t protected <<< "$protected_list"
+# Needs a stick before any pack download (--online-pack; --friends-pack joins this guard).
+if [[ -z $dev ]]; then
+  ((${#sticks[@]})) || die "no USB sticks found. Plug one in, or pass the device path."
+fi
+
 # ── 1. Download + verify everything first ────────────────────────────────
 if ((online_pack)); then
   ((skip_fetch == 0)) || die "--online-pack cannot be combined with --skip-fetch"
@@ -98,12 +107,7 @@ fi
 if [[ -n $from ]]; then vdir=$("$HELIX" ventoy-path --from "$from"); else vdir=$("$HELIX" ventoy-path); fi
 
 # ── 2. Pick the stick ────────────────────────────────────────────────────
-mapfile -t sticks < <(usb_disks)
-protected_list=$(system_disks) || die "cannot determine the system disks; refusing to install"
-mapfile -t protected <<< "$protected_list"
-
 if [[ -z $dev ]]; then
-  ((${#sticks[@]})) || die "no USB sticks found. Plug one in, or pass the device path."
   section "USB sticks"
   show_sticks
   read -rp "Which one? [1-${#sticks[@]}] " n

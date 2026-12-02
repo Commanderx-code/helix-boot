@@ -1,6 +1,13 @@
 # shellcheck shell=bash
 # Shared helpers for install.sh / refresh.sh. Sourced, not executed.
 
+# Debian puts swapon, parted and friends in /usr/sbin and /sbin, which a normal user's PATH lacks.
+for _sbin in /usr/sbin /sbin; do
+  [[ ":$PATH:" == *":$_sbin:"* ]] || PATH="$PATH:$_sbin"
+done
+unset _sbin
+export PATH
+
 if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
   G=$'\e[32m' Y=$'\e[33m' R=$'\e[31m' B=$'\e[1m' D=$'\e[2m' X=$'\e[0m'
 else
