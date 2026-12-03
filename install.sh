@@ -31,7 +31,7 @@ Options:
   --from PACK        use a pack made by "helix pack" instead of downloading
   --online-pack      get the latest public pack (reuse --from PACK if supplied)
   --friends-pack     get the friends pack (asks for a sign-in; reuse --from PACK if supplied)
-  --forget-sign-in   forget the saved friends pack sign-in (then stop, unless --friends-pack)
+  --forget-sign-in   forget the saved friends pack sign-in (then stop, unless --friends-pack or --online-pack)
   --list             just list USB sticks and exit
   -h, --help         this help
 EOF
@@ -69,8 +69,9 @@ done
 ((list_only)) || banner "install"
 check_python
 if ((forget_sign_in)); then
+  [[ $EUID -ne 0 ]] || die "run this as your normal user: the sign-in is saved for that user"
   "$HELIX" online-pack --forget-sign-in
-  ((friends_pack)) || exit 0
+  ((friends_pack || online_pack)) || exit 0
 fi
 [[ -n $from ]] || from=$(bundled_pack "$HERE")
 need lsblk util-linux
