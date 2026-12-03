@@ -29,8 +29,10 @@ class TestLinuxInstaller(unittest.TestCase):
         self.sh = self.folder / "HelixBoot.sh"
         shutil.copy2(self.built, self.sh)
 
-    def run_it(self, *args, sh=None, stdin=""):
+    def run_it(self, *args, sh=None, stdin="", path_first=None):
         env = {**os.environ, "HOME": str(self.home), "XDG_DATA_HOME": str(self.home / "data"), "NO_COLOR": "1"}
+        if path_first:
+            env["PATH"] = f"{path_first}:{env['PATH']}"
         env.pop("HELIX_USER_DIR", None)
         return subprocess.run([str(sh or self.sh), *args], capture_output=True, text=True, env=env,
                               input=stdin, timeout=120)
@@ -121,6 +123,29 @@ class TestLinuxInstaller(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertEqual([line for line in r.stdout.splitlines() if line.startswith("ARGS:")],
                              ["ARGS:online-pack --forget-sign-in"], r.stdout)
+
+    def test_forget_sign_in_then_online_pack_keeps_going(self):
+        self.run_it("--version")
+        app = next((self.home / "data/helix-boot/app").iterdir())
+        (app / "helix").write_text('#!/bin/sh\necho "ARGS:$*"\n')
+        stubs = self.home / "stubs"
+        stubs.mkdir()
+        (stubs / "sudo").write_text("#!/bin/sh\nexit 97\n")
+        (stubs / "sudo").chmod(0o755)
+        r = self.run_it("install", "--forget-sign-in", "--online-pack", "--mbr", "/dev/helix-test-stick",
+                        path_first=stubs)
+        self.assertIn("ARGS:online-pack --forget-sign-in", r.stdout)
+        # The public pack is fetched next; the stub prints its arguments in place of a pack path.
+        self.assertIn("can't find the pack ARGS:online-pack", r.stderr)
+
+    def test_refresh_dry_run_does_not_forget_sign_in(self):
+        self.run_it("--version")
+        app = next((self.home / "data/helix-boot/app").iterdir())
+        (app / "helix").write_text('#!/bin/sh\necho "ARGS:$*"\n')
+        r = self.run_it("refresh", "--forget-sign-in", "--dry-run")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("--forget-sign-in cannot be combined with --dry-run", r.stderr)
+        self.assertNotIn("ARGS:", r.stdout)
 
     def test_menu_lists_friends_pack(self):
         r = self.run_it(stdin="q\n")
