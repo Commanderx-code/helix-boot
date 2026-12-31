@@ -209,8 +209,20 @@ VENTOY_SUMS = "https://github.com/ventoy/Ventoy/releases/download/v{version}/sha
 RUN_VENTOY = r'''
 set -eu
 archive=$1; want=$2; shift 2
-work=$(mktemp -d /run/helix-boot.XXXXXX)
+work=
 trap 'rm -rf "$work"' EXIT INT TERM
+# A folder only root can write, on a filesystem programs may run from: /run often isn't one
+# (Debian and Ubuntu mount it noexec), and then Ventoy's script couldn't be started.
+for base in /run /var/lib /root /tmp; do
+  work=$(mktemp -d "$base/helix-boot.XXXXXX" 2>/dev/null) || continue
+  printf '#!/bin/sh\n' > "$work/try" && chmod 700 "$work/try" && "$work/try" 2>/dev/null && break
+  rm -rf "$work"
+  work=
+done
+if [ -z "$work" ]; then
+  echo "No folder on this system lets root run Ventoy's script; nothing was written" >&2
+  exit 96
+fi
 cp -- "$archive" "$work/ventoy.tar.gz"
 if ! echo "$want  $work/ventoy.tar.gz" | sha256sum -c --status -; then
   echo "Ventoy's archive is not the one that was verified; nothing was written" >&2
@@ -219,7 +231,11 @@ fi
 mkdir "$work/x"
 tar -xzf "$work/ventoy.tar.gz" -C "$work/x" --no-same-owner
 cd "$work"/x/ventoy-*/
-./Ventoy2Disk.sh "$@"
+code=0
+./Ventoy2Disk.sh "$@" || code=$?
+# 126 and 127 are how pkexec says it got no password: the script's own go by another number
+[ "$code" -lt 126 ] || code=98
+exit "$code"
 '''
 
 

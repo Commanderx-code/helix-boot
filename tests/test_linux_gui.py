@@ -139,7 +139,9 @@ class TestVentoy(unittest.TestCase):
 
     def root_script(self, tmp, archive, want, *args):
         """Root's script, run as you: its working folder in a temporary folder and not /run."""
-        script = gui.RUN_VENTOY.replace("/run/helix-boot.", f"{tmp}/work/helix-boot.")
+        places = "for base in /run /var/lib /root /tmp; do"
+        self.assertIn(places, gui.RUN_VENTOY)
+        script = gui.RUN_VENTOY.replace(places, f"for base in {tmp}/missing {tmp}/work; do")
         (tmp / "work").mkdir(exist_ok=True)
         return subprocess.run(["/bin/sh", "-c", script, "helix-boot", str(archive), want, *args],
                               capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
@@ -170,6 +172,20 @@ class TestVentoy(unittest.TestCase):
         self.assertEqual(r.returncode, 97)
         self.assertIn("not the one that was verified", r.stderr)
         self.assertNotIn("CHANGED", r.stdout)
+        self.assertEqual(list((tmp / "work").iterdir()), [])
+
+    def test_a_failure_of_ventoys_script_is_not_taken_for_a_missing_password(self):
+        tmp = Path(tempfile.mkdtemp())
+        src = tmp / "ventoy-9.9"
+        src.mkdir()
+        (src / "Ventoy2Disk.sh").write_text("#!/bin/sh\nno-such-program-here\n")     # exits 127, as pkexec does
+        (src / "Ventoy2Disk.sh").chmod(0o755)
+        archive = tmp / "ventoy-9.9-linux.tar.gz"
+        with tarfile.open(archive, "w:gz") as tar:
+            tar.add(src, arcname="ventoy-9.9")
+        r = self.root_script(tmp, archive, hashlib.sha256(archive.read_bytes()).hexdigest(), "-I", "/dev/sdz")
+        self.assertEqual(r.returncode, 98)
+        self.assertIn("no-such-program-here", r.stderr)
         self.assertEqual(list((tmp / "work").iterdir()), [])
 
     def test_no_password_no_writing_and_roots_tools_are_not_found_on_your_path(self):
