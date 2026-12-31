@@ -69,6 +69,9 @@ to it (`scripts/vm-stick.sh give <vm>`).
 | Linux window: Update stick | This PC, real stick, 0.7.3 | Works |
 | Linux window's steps: Install with the stick test, Check, Update, Eject, Repair, `--add-launcher` | Debian 13 VM, virtual stick, 0.8.2 | Install failed (`/run` is noexec there) and Repair couldn't take a stick too damaged to mount. Both work from the next release |
 | `HelixBoot.sh`: Install from the menu | The same VM, 0.8.2 | Works |
+| Legacy PCs: each of the six tools, from the menu | Virtual 32-bit PCs (Core Duo, Pentium III), BIOS | Each starts: antiX, GParted and Tiny Core to their desktop, SystemRescue to its console, Memtest86+ testing, FreeDOS to a prompt |
+| Memtest86+ (64-bit) from the menu | Virtual PC, BIOS and UEFI | Ended in "No bootable device" on BIOS; works on both from the next release |
+| Legacy PCs on a real old PC | | Not tried |
 | Installing by clicking in the window, on a real stick; the desktop's password dialog | | Not tried |
 | "Start the new version now?" after an update in the window | | Not tried (the swap itself was, from the command line) |
 | Booting the stick on a real PC: L, F1, Lazarus's taskbar, Secure Boot | | Not tried (CI boots it in a virtual PC) |

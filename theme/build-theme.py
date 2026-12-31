@@ -79,7 +79,7 @@ SS = 8                        # draw icons this many times larger, then scale do
 
 # The categories with an icon of their own, by [[category]] id in tools.toml
 CATEGORIES = ("antivirus", "imaging", "boot-repair", "diagnostics", "wipe", "live",
-              "partitioning", "password", "windows", "images")
+              "partitioning", "password", "windows", "images", "legacy")
 
 # Badge text for tools whose initials don't read well; the rest use their title's initials.
 # Drop a real logo in byo/icons/<name>.png to replace any of these on your stick.
@@ -89,7 +89,8 @@ BADGES = {
     "kaspersky-rd": "K", "drweb-livedisk": "DW", "macrium-reflect": "MR", "aomei-backupper": "AB",
     "easeus-todo-backup": "ET", "easeus-data-recovery": "ED", "active-data-studio": "A@", "aomei-pa": "AP",
     "paragon-hdm": "PH", "parted-magic": "PM", "bootit-bm": "BI", "hdat2": "H2", "memtest86": "MT",
-    "spinrite": "SP", "windows11": "11", "windows10": "10", "ms-dart": "DR", "lockpick": "LP",
+    "spinrite": "SP", "antix": "AX", "freedos": "FD", "tinycore": "TC", "gparted-32bit": "G32",
+    "memtest86plus-32bit": "M32", "systemrescue-32bit": "S32", "windows11": "11", "windows10": "10", "ms-dart": "DR", "lockpick": "LP",
 }
 
 FONT_DIRS = [Path("/usr/share/fonts/TTF"), Path("/usr/share/fonts/truetype/dejavu"), Path("/usr/share/fonts/dejavu")]
@@ -291,6 +292,11 @@ def glyph(cid: str, pen: Pen, fg, bg) -> None:
         d.ellipse(xy(.56, .56, .9, .9), fill=bg)
         d.line(xy(.73, .6, .73, .8), fill=fg, width=w(.07))
         d.polygon(xy(.63, .74, .83, .74, .73, .87), fill=fg)
+    elif cid == "legacy":       # tube monitor on a desktop case
+        d.rounded_rectangle(xy(.24, .16, .76, .58), radius=w(.05), outline=fg, width=w(.06))
+        d.line(xy(.36, .3, .43, .37, .36, .44), fill=fg, width=w(.05), joint="curve")
+        d.rounded_rectangle(xy(.14, .62, .86, .82), radius=w(.04), fill=fg)
+        d.rectangle(xy(.56, .69, .78, .73), fill=bg)
     elif cid == "windows":      # window with a restore arrow
         d.rounded_rectangle(xy(.16, .2, .84, .8), radius=w(.05), outline=fg, width=w(.06))
         d.rectangle(xy(.16, .2, .84, .33), fill=fg)
