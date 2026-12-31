@@ -97,7 +97,7 @@ All of it is in [`docs/`](docs/README.md):
 | [The engine](docs/engine.md) | Every command, verification, checking a stick, the safety rules |
 | [Roadmap](docs/roadmap.md) | What is planned and what has shipped |
 | [Testing on real hardware](docs/testing.md) | What has been tried on a real stick, on Windows and Linux |
-| [Code signing and privacy](docs/code-signing.md) | How releases are made; what the app contacts |
+| [Code signing policy](docs/code-signing.md) | How releases are made and signed; privacy: what the app contacts |
 
 ## How it works
 

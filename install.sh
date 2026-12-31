@@ -31,13 +31,14 @@ Options:
   --from PACK        use a pack made by "helix pack" instead of downloading
   --online-pack      get the latest public pack (reuse --from PACK if supplied)
   --friends-pack     get the friends pack (asks for a sign-in; reuse --from PACK if supplied)
-  --forget-sign-in   forget the saved friends pack sign-in (then stop, unless --friends-pack or --online-pack)
+  --my-pack          get my own private pack (it has a sign-in of its own)
+  --forget-sign-in   forget the saved pack sign-ins (then stop, unless one of the three above is given)
   --list             just list USB sticks and exit
   -h, --help         this help
 EOF
 }
 
-gpt=1 secure=1 reserve='' skip_fetch=0 dev='' list_only=0 from='' test=0 online_pack=0 friends_pack=0 forget_sign_in=0
+gpt=1 secure=1 reserve='' skip_fetch=0 dev='' list_only=0 from='' test=0 online_pack=0 friends_pack=0 my_pack=0 forget_sign_in=0
 
 show_sticks() {
   local i p s m
@@ -56,6 +57,7 @@ while (($#)); do
     --from) from=${2:?--from needs a pack .zip}; shift ;;
     --online-pack) online_pack=1 ;;
     --friends-pack) friends_pack=1 ;;
+    --my-pack) my_pack=1 ;;
     --forget-sign-in) forget_sign_in=1 ;;
     --list) list_only=1 ;;
     -h|--help) usage; exit 0 ;;
@@ -65,13 +67,13 @@ while (($#)); do
   shift
 done
 
-((online_pack && friends_pack)) && die "--online-pack and --friends-pack cannot be combined"
+((online_pack + friends_pack + my_pack > 1)) && die "--online-pack, --friends-pack and --my-pack cannot be combined"
 ((list_only)) || banner "install"
 check_python
 if ((forget_sign_in)); then
   [[ $EUID -ne 0 ]] || die "run this as your normal user: the sign-in is saved for that user"
   "$HELIX" online-pack --forget-sign-in
-  ((friends_pack || online_pack)) || exit 0
+  ((friends_pack || online_pack || my_pack)) || exit 0
 fi
 [[ -n $from ]] || from=$(bundled_pack "$HERE")
 need lsblk util-linux
@@ -89,15 +91,16 @@ need sudo
 mapfile -t sticks < <(usb_disks)
 protected_list=$(system_disks) || die "cannot determine the system disks; refusing to install"
 mapfile -t protected <<< "$protected_list"
-# Needs a stick before any pack download (--online-pack and --friends-pack).
+# Needs a stick before any pack download (--online-pack, --friends-pack and --my-pack).
 if [[ -z $dev ]]; then
   ((${#sticks[@]})) || die "no USB sticks found. Plug one in, or pass the device path."
 fi
 
 # ── 1. Download + verify everything first ────────────────────────────────
-if ((online_pack || friends_pack)); then
+if ((online_pack || friends_pack || my_pack)); then
   option=--online-pack channel=()
   if ((friends_pack)); then option=--friends-pack channel=(--friends); fi
+  if ((my_pack)); then option=--my-pack channel=(--mine); fi
   ((skip_fetch == 0)) || die "$option cannot be combined with --skip-fetch"
   base=()
   [[ -z $from ]] || base=(--base "$from")

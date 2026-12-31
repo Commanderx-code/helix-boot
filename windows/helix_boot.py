@@ -837,16 +837,17 @@ def set_icon(root) -> None:
 
 
 def choose_online_pack(parent, base: str | None) -> tuple[str, str | None] | None:
-    """Which pack to download: ("friends" or "public", a starting ZIP or None). None: cancelled."""
+    """Which pack to download: ("public" or "mine", a starting ZIP or None). None: cancelled."""
     from tkinter import filedialog, messagebox
-    friends = messagebox.askyesnocancel(
-        APP, "Get the friends pack?\n\nYes: the friends pack (needs the sign-in I gave you).\nNo: the public pack.")
-    if friends is None:
+    public = messagebox.askyesnocancel(
+        APP, "Get the public pack?\n\nYes: the public pack, for everyone.\n"
+             "No: my private pack (only its owner's sign-in opens it).")
+    if public is None:
         return None
-    channel = "friends" if friends else "public"
-    if base is None:
+    channel = "public" if public else "mine"
+    if base is None and public:         # (the private pack is one whole file: there is nothing to reuse)
         choice = messagebox.askyesnocancel(
-            APP, f"Reuse an existing HelixPack ZIP? Choose No to download the full {channel} pack."
+            APP, "Reuse an existing HelixPack ZIP? Choose No to download the full public pack."
         )
         if choice is None:
             return None
@@ -859,7 +860,7 @@ def choose_online_pack(parent, base: str | None) -> tuple[str, str | None] | Non
 
 
 def ask_sign_in(parent) -> tuple[str, str] | None:
-    """The friends pack sign-in, asked in two dialogs (the password masked). None: cancelled.
+    """A private pack's sign-in, asked in two dialogs (the password masked). None: cancelled.
     Tk dialogs belong to the main thread; a worker goes through `sign_in_from_worker`."""
     from tkinter import simpledialog
     user = simpledialog.askstring(APP, "User name", parent=parent)
@@ -884,7 +885,7 @@ def answer_sign_in(parent, reply: queue.Queue) -> None:
 
 
 def dialog_sign_in() -> tuple[str, str] | None:
-    """The friends pack sign-in for the command line. The app is built without a console, so
+    """A private pack's sign-in for the command line. The app is built without a console, so
     there is no terminal to ask on: it shows the window's sign-in dialogs on a hidden root."""
     import tkinter as tk
     root = tk.Tk()
@@ -1787,7 +1788,10 @@ def cli(argv: list[str]) -> int:
     which.add_argument("--online-pack", action="store_true", help="get the public pack, reusing --pack ZIP when supplied")
     which.add_argument("--friends-pack", action="store_true",
                        help="get the friends pack (asks for the sign-in), reusing --pack ZIP when supplied")
-    ap.add_argument("--forget-sign-in", action="store_true", help="forget the saved friends pack sign-in")
+    which.add_argument("--my-pack", action="store_true",
+                       help="get my own private pack (asks for its sign-in), reusing --pack ZIP when it is the same one")
+    ap.add_argument("--forget-sign-in", action="store_true",
+                    help="forget the saved sign-ins of the friends and private packs")
     ap.add_argument("--unpack-to", metavar="DIR", help="fill a folder from --pack (with --init for a new one)")
     ap.add_argument("--init", action="store_true")
     ap.add_argument("--look", metavar="DRIVE", help="open the Look window for a stick (e.g. E:\\); with the "
@@ -1850,15 +1854,16 @@ def cli(argv: list[str]) -> int:
             print(self_update())
             return 0
         if a.forget_sign_in:
-            cr.forget_friends_sign_in()
-            print("Forgot the friends pack sign-in.")
-            if not a.friends_pack:
+            for pack in ("friends", "mine"):
+                cr.forget_friends_sign_in(pack)
+            print("Forgot the saved pack sign-ins.")
+            if not (a.friends_pack or a.my_pack):
                 return 0
-        if a.online_pack or a.friends_pack:
+        if a.online_pack or a.friends_pack or a.my_pack:
             if a.install is not None and not a.yes:
                 raise RescueError("--install erases the disk; add --yes to confirm")
-            a.pack = str(cr.online_pack(config(), a.pack, channel="friends" if a.friends_pack else "public",
-                                        ask=dialog_sign_in))
+            channel = "friends" if a.friends_pack else "mine" if a.my_pack else "public"
+            a.pack = str(cr.online_pack(config(), a.pack, channel=channel, ask=dialog_sign_in))
             if a.install is None and a.update is None and not a.unpack_to:
                 print(a.pack)
                 return 0

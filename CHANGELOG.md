@@ -6,7 +6,16 @@ tagged releases also publish the Windows app.
 
 ## [Unreleased]
 
+### Added
+- **My private pack in Get latest pack:** the whole stick as one file, behind a
+  sign-in of its own. It resumes, is checked against the server's checksum, and
+  isn't downloaded again when the pack already here is the current one.
+  Command line: `--my-pack`, or `HelixBoot.sh my-pack`.
+- A link to the code signing policy on every release page.
+
 ### Changed
+- **Get latest pack** and the Linux menu no longer offer the friends pack, as
+  none is published now. `--friends-pack` still works.
 - **Lazarus PE builds from Windows 11 26H2** (build 26300) with PhoenixPE
   2026.10.25. The preset uses StartAllBack's *Kinda 10* theme, which keeps the
   Start menu working there.

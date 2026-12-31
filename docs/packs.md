@@ -29,8 +29,8 @@ folder is left out, with a warning. The pack's metadata says
 `helix-boot-<version>-<date>-friends.zip`. `--friends` and `--public` can't be
 combined.
 
-Friends get it from the private part of the Files site, behind a user name and
-password:
+The apps can get one from the private part of the Files site, behind a user name
+and password (none is published there now):
 
 ```sh
 ./HelixBoot.sh online-pack --friends                  # download the pack
