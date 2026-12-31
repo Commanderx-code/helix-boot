@@ -6,6 +6,8 @@ tagged releases also publish the Windows app.
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-31
+
 ### Added
 - **Theme colors**, an icon style: the same icons, redrawn in the colors of the
   theme they are on, your own from `byo/icons/` and the row of keys included. Pick it under *Icons*
@@ -957,7 +959,8 @@ First release.
 - CI: unit tests, ShellCheck, a weekly live download-and-verify of every tool,
   and a Windows build that publishes releases.
 
-[Unreleased]: https://github.com/Commanderx-code/helix-boot/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/Commanderx-code/helix-boot/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/Commanderx-code/helix-boot/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/Commanderx-code/helix-boot/compare/v0.8.3...v0.9.0
 [0.8.3]: https://github.com/Commanderx-code/helix-boot/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/Commanderx-code/helix-boot/compare/v0.8.1...v0.8.2
