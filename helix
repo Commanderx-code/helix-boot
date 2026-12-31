@@ -395,6 +395,9 @@ class Config:
                 raise RescueError(f"{where}: recolor.{img} must be a hex colour like 2AA9BE")
         if t.get("ventoy_mode") and t.get("ventoy_mode") not in VENTOY_MODES:
             raise RescueError(f"{where}: ventoy_mode must be one of {sorted(VENTOY_MODES)}")
+        if "extract_as" in t and not (t.get("extract") and isinstance(t["extract_as"], str)
+                                      and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", t["extract_as"])):
+            raise RescueError(f"{where}: extract_as is a plain file name for what 'extract' takes out of the .zip")
         if t["kind"] == "file":
             dest = t.get("dest") or ""
             if not dest or dest.startswith("/") or ".." in dest.split("/"):
@@ -1348,7 +1351,7 @@ def fetch_tool(cfg: Config, tool: dict, lock: dict, force: bool = False) -> str:
             if not members:
                 raise RescueError(f"{tool['title']}: nothing in {res['file']} matches {tool['extract']}")
             m = members[0]
-            final = Path(m.filename).name
+            final = tool.get("extract_as") or Path(m.filename).name
             with zf.open(m) as s, open(tdir / final, "wb") as d:
                 shutil.copyfileobj(s, d)
     elif tool["kind"] == "ventoy" and zipfile.is_zipfile(dest):  # the Windows package

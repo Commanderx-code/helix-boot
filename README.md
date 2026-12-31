@@ -75,7 +75,7 @@ one by one, and how to check a download.
 
 ## What's on the stick
 
-The stick has nine categories of boot images and portable apps for Windows PE.
+The stick has ten categories of boot images and portable apps for Windows PE.
 It comes with free software and freeware, with slots for your own licensed tools.
 
 <img src="docs/boot-menu-folder.jpg" alt="Inside a boot-menu category, with tool icons" width="820">

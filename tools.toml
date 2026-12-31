@@ -42,6 +42,8 @@
 #               (falls back to the GitHub release tag, then to the fetch date)
 #   version_pin fixed version string for hand-bumped `url` sources
 #   extract     optional regex: pull a matching member out of a downloaded .zip
+#   extract_as  its file name on the stick, when two tools' images are called the same (Ventoy
+#               picks a menu icon by file name)
 #   entry       (apps) the .exe the PE launcher should start
 #   checksum    list of strategies, tried in order; the first that produces a
 #               hash is used. The download is rejected if it doesn't match.
@@ -121,6 +123,12 @@ id = "windows"
 dir = "9-Windows-Recovery"
 title = "Windows Recovery"
 description = "Windows setup, repair and recovery environments."
+
+[[category]]
+id = "legacy"
+dir = "Legacy-PCs"          # Ventoy sorts by name: after 9-, before OSimages (10- would come second)
+title = "Legacy PCs"
+description = "For old PCs: 32-bit processors, BIOS-only boards and very little RAM."
 
 # Your own folder for OS installers (Windows, Linux...): drop ISOs into ISO/OSimages on
 # the stick, e.g. with a downloader kept there. `user = true`: it's always in the menu
@@ -243,6 +251,7 @@ repo = "memtest86plus/memtest86plus"
 # Releases are tagged on GitHub but the ISOs are published on memtest.org.
 download_template = "https://www.memtest.org/download/v{version}/mt86plus_{version}_x86_64.iso.zip"
 extract = '\.iso$'
+ventoy_mode = "memdisk"    # on a BIOS PC, Ventoy's normal mode ends in "No bootable device"
 checksum = [{ sibling = "sha512sum.txt" }, { sibling = "sha256sum.txt" }]
 description = "RAM tester (UEFI and BIOS)."
 
@@ -272,6 +281,90 @@ asset = ['^dban-[\d.]+_i586\.iso$']
 version = 'dban-([\d.]+)_i586'
 checksum = ["sf-md5"]
 description = "Darik's Boot and Nuke, for hard drives only (not SSDs). BIOS/legacy boot only. DESTROYS DATA."
+
+# ── Legacy PCs ────────────────────────────────────────────────────────────
+# For machines too old for the 64-bit tools above. 32-bit builds are being dropped upstream:
+# GParted Live's last is 1.6.0 and SystemRescue's is 9.03. Those two name their release's folder,
+# as SourceForge's feed lists only a project's newest files.
+[[tool]]
+name = "antix"
+title = "antiX (32-bit)"
+kind = "iso"
+category = "legacy"
+source = "sourceforge"
+project = "antix-linux"
+path = "/Final"
+asset = ['^antiX-[\d.]+_386-full\.iso$']
+version = 'antiX-([\d.]+)_386'
+checksum = [{ sibling = "{name}.sha256" }, "sf-md5"]
+description = "A light Linux desktop with a browser and disk tools, for old 32-bit PCs."
+
+# The USB image, from memory: through Ventoy, FreeDOS's live CD can't find its own disc.
+[[tool]]
+name = "freedos"
+title = "FreeDOS"
+kind = "iso"
+category = "legacy"
+source = "url"
+url = "https://www.ibiblio.org/pub/micro/pc-stuff/freedos/files/distributions/1.4/FD14-LiteUSB.zip"
+version_pin = "1.4"
+extract = '^FD\d+LITE\.img$'
+extract_as = "freedos.img"
+ventoy_mode = "memdisk"
+checksum = [{ sibling = "verify.txt" }]
+description = "DOS, for BIOS updates and old programs. BIOS boot only. It opens an installer that can OVERWRITE this PC: choose No - Return to DOS."
+
+[[tool]]
+name = "gparted-32bit"
+title = "GParted Live (32-bit)"
+kind = "iso"
+category = "legacy"
+source = "sourceforge"
+project = "gparted"
+path = "/gparted-live-stable/1.6.0-10"
+asset = ['^gparted-live-[\d.]+-\d+-i686\.iso$']
+version = 'gparted-live-([\d.]+-\d+)-i686'
+checksum = ["sf-md5"]
+description = "Resize, move, copy and repair partitions on a 32-bit PC."
+
+[[tool]]
+name = "memtest86plus-32bit"
+title = "Memtest86+ (32-bit)"
+kind = "iso"
+category = "legacy"
+source = "github"
+repo = "memtest86plus/memtest86plus"
+download_template = "https://www.memtest.org/download/v{version}/mt86plus_{version}_i586.iso.zip"
+extract = '\.iso$'
+extract_as = "memtest32.iso"
+ventoy_mode = "memdisk"
+checksum = [{ sibling = "sha512sum.txt" }, { sibling = "sha256sum.txt" }]
+description = "RAM tester for 32-bit processors."
+
+[[tool]]
+name = "systemrescue-32bit"
+title = "SystemRescue (32-bit)"
+kind = "iso"
+category = "legacy"
+source = "sourceforge"
+project = "systemrescuecd"
+path = "/sysresccd-x86/9.03"
+asset = ['^systemrescue-[\d.]+-i686\.iso$']
+version = 'systemrescue-([\d.]+)-i686'
+checksum = [{ sibling = "{name}.sha512" }, { sibling = "{name}.sha256" }]
+description = "The last 32-bit SystemRescue: file system repair, ddrescue, network tools."
+
+[[tool]]
+name = "tinycore"
+title = "Tiny Core Linux (32-bit)"
+kind = "iso"
+category = "legacy"
+source = "page"
+page = "https://distro.ibiblio.org/tinycorelinux/17.x/x86/release/"
+asset = ['TinyCore-[\d.]+\.iso$']
+version = 'TinyCore-([\d.]+)\.iso'
+checksum = [{ sibling = "{name}.md5.txt" }]
+description = "A tiny desktop for PCs with very little RAM. Runs entirely from memory."
 
 # ── Boot repair ───────────────────────────────────────────────────────────
 [[tool]]

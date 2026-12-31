@@ -1,7 +1,7 @@
 # What's on the stick
 
-Nine categories, each with its own icon, and every tool inside with an icon
-and a one-line tip. A tenth, **OS Images**, is your own folder for installer
+Ten categories, each with its own icon, and every tool inside with an icon
+and a one-line tip. An eleventh, **OS Images**, is your own folder for installer
 ISOs; it appears as soon as you put one in. Tools that only start on older BIOS PCs (DBAN, HDAT2,
 SpinRite) are marked **[BIOS]**, and UEFI-only ones **[UEFI]**, detected from
 each ISO's boot records. Windows `.wim` boot images (WinRE, WinPE tools) work
@@ -29,6 +29,12 @@ too: Ventoy's wimboot plugin comes with the stick.
 | Partition Tools | GParted Live | SourceForge · sha512 |
 | Password Removal | *bring your own* (e.g. Jayro's Lockpick, Passware Kit Forensic) | [`byo/`](../byo/README.md) |
 | Windows Recovery | *bring your own* (Windows 10/11 setup, DaRT) | [`byo/`](../byo/README.md) |
+| Legacy PCs | antiX (32-bit) | SourceForge · sha256 |
+| | FreeDOS (BIOS boot only) | ibiblio.org · sha512 |
+| | GParted Live 1.6 (32-bit) | SourceForge · md5 |
+| | Memtest86+ (32-bit) | memtest.org · sha512 |
+| | SystemRescue 9.03 (32-bit) | SourceForge · sha512 |
+| | Tiny Core Linux (32-bit) | ibiblio.org · md5 |
 | OS Images | *yours*: drop Windows or Linux installer ISOs into `ISO/OSimages` on the stick | shown once it holds an image |
 
 Screenshots are real Ventoy renders of a Helix Boot stick. In the menu, use
@@ -77,6 +83,10 @@ enabled = true
 > Parted Magic's *Erase Disk*, which runs the drive's own secure erase or
 > sanitize command and reaches the spare flash an overwrite can miss. The
 > boot menu says so too.
+
+> [!WARNING]
+> FreeDOS starts with its installer, which can overwrite the PC it runs on. For
+> a DOS prompt, choose *No - Return to DOS* on its second screen.
 
 Every tool is described in [`tools.toml`](../tools.toml); adding one is a few lines.
 

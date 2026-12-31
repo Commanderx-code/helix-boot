@@ -5,7 +5,6 @@
 | Planned | |
 |---|---|
 | A code-signed `HelixBoot.exe` | So Windows shows a verified publisher. The [signing policy](code-signing.md) is in place; the application to SignPath Foundation is next. |
-| A category for legacy PCs | 32-bit and BIOS-only tools, for machines too old for the rest of the stick. |
 | Icon sets per theme | The same icons redrawn in each theme's colours. |
 
 **Shipped**

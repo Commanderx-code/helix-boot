@@ -15,7 +15,9 @@ a tool's `name`, `cat-<category id>`, or one of Ventoy's own classes.
 40-pixel icon the boot loader shows (bigger icons use up its memory at boot).
 Every shipped tool has one. Lazarus PE's is drawn by
 `artwork/helix-icons/make-lazarus-pe.py`: the project's own phoenix on a glass
-globe in a steel ring, to sit with the rest. A tool with no master gets a
+globe in a steel ring, to sit with the rest. The Legacy PCs category's are drawn
+by `artwork/helix-icons/make-legacy.py`; a 32-bit build of a tool that is also
+in another category keeps that tool's icon, with a 32 on it. A tool with no master gets a
 letter badge. A few masters are for tools people commonly add themselves (`r-studio`, `ubcd`, `tails`, …), so those get an
 icon as soon as a tool by that name exists. To change one, replace its master
 and re-run the builder; to add your own without touching the repo, use

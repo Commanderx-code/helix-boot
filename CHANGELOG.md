@@ -6,6 +6,15 @@ tagged releases also publish the Windows app.
 
 ## [Unreleased]
 
+### Added
+- **Legacy PCs**, a category for machines too old for the rest of the stick:
+  antiX, GParted Live, Memtest86+, SystemRescue and Tiny Core Linux in their
+  32-bit builds, and FreeDOS for BIOS updates.
+
+### Fixed
+- **Memtest86+ on BIOS PCs:** picked from the menu, it ended in "No bootable
+  device". It now always starts from memory, as the F1 key already did.
+
 ## [0.8.3] - 2026-12-31
 
 ### Added
