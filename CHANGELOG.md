@@ -6,6 +6,8 @@ tagged releases also publish the Windows app.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-31
+
 ### Added
 - **Legacy PCs**, a category for machines too old for the rest of the stick:
   antiX, GParted Live, Memtest86+, SystemRescue and Tiny Core Linux in their
@@ -949,7 +951,8 @@ First release.
 - CI: unit tests, ShellCheck, a weekly live download-and-verify of every tool,
   and a Windows build that publishes releases.
 
-[Unreleased]: https://github.com/Commanderx-code/helix-boot/compare/v0.8.3...HEAD
+[Unreleased]: https://github.com/Commanderx-code/helix-boot/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/Commanderx-code/helix-boot/compare/v0.8.3...v0.9.0
 [0.8.3]: https://github.com/Commanderx-code/helix-boot/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/Commanderx-code/helix-boot/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/Commanderx-code/helix-boot/compare/v0.8.0...v0.8.1
