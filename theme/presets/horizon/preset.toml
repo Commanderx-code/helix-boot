@@ -2,3 +2,4 @@ title = "Helix Horizon"
 description = "A planet's glowing rim behind the helix."
 muted = "#baabd3"                 # ventoy.json: the tip line and Ventoy's version text
 bar = ["#00dceb", "#b55eff"]     # the splash's loading bar, left to right
+tints = ["#150a34", "#cf8bff", "#6a4cff", "#fbf2ff"]     # `theme` icons: shadows, upper left, lower right, highlights

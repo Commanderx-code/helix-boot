@@ -4434,38 +4434,62 @@ def _splash_key(splash: Path, bar: tuple[str, str]) -> str:
 # (mine/). ventoy/theme and ventoy/ventoy.json are built from that and the choice in look.json,
 # so `helix theme` changes the look from any PC, and a refresh keeps it.
 
-ICON_STYLES = ("grey",)       # ways the stick's icons can be redrawn (with Pillow); see _restyle_icons
+ICON_STYLES = ("grey", "theme")   # ways the stick's icons can be redrawn (with Pillow); see _restyle_icons
 
 
-def _restyle_icons(folder: Path, style: str) -> None:
-    """Redraw every icon in a built theme's icons folder in a style. grey: shades of grey at
-    full contrast, which turns a one-colour icon white. Without Pillow they stay as they are."""
+def _tints(bar: tuple[str, str]) -> tuple[str, ...]:
+    """The four colors of `theme` icons for a theme that names none, from its loading bar."""
+    dark = "#" + "".join(f"{int(bar[1][i:i + 2], 16) // 6:02x}" for i in (1, 3, 5))
+    return dark, bar[0], bar[1], "#ffffff"
+
+
+def _restyle_icons(files: list[Path], style: str, tints: tuple[str, ...]) -> None:
+    """Redraw a built theme's icons in a style. grey: shades of grey at
+    full contrast, which turns a one-color icon white. theme: the same shading in the theme's
+    colors (`tints`: the shadows, the middle at the upper left and at the lower right, and the
+    highlights). Without Pillow they stay as they are."""
     try:
         from PIL import Image
     except ImportError:
-        info(f"the icons stay in colour: {style} icons need Pillow (python-pillow / pip install pillow)")
+        what = "greyscale icons" if style == "grey" else "icons in the theme's colors"
+        info(f"the icons stay as they are: {what} need Pillow (python-pillow / pip install pillow)")
         return
-    for f in sorted(folder.glob("*.png")):
+    shadow, first, last, light = (tuple(int(c[i:i + 2], 16) for i in (1, 3, 5)) for c in tints)
+
+    def ramp(middle: tuple[int, ...]) -> list[int]:
+        """Dark to light through `middle`, as a lookup table for the three channels."""
+        return [round(a + (m - a) * v / 128) if v < 128 else round(m + (b - m) * (v - 128) / 127)
+                for a, m, b in zip(shadow, middle, light) for v in range(256)]
+
+    for f in files:
         try:
             with Image.open(f) as im:
                 im = im.convert("RGBA")
         except OSError:
             continue
         alpha = im.getchannel("A")
-        grey = im.convert("RGB").convert("L")
+        colour = im.convert("RGB")
+        grey = colour.convert("L")
+        if style == "theme":    # a strong blue or red is dark in grey: lift it, so it takes the theme's color
+            grey = Image.blend(grey, colour.convert("HSV").getchannel("V"), 0.45)
         seen = [v for v, n in enumerate(grey.histogram(alpha.point(lambda a: 255 if a > 40 else 0))) if n]
         lo, hi = (seen[0], seen[-1]) if seen else (0, 255)
         if hi - lo < 40:        # one flat colour: its shape is the picture
-            grey = grey.point(lambda v: 255)
+            grey = grey.point(lambda v: 255 if style == "grey" else 128)
         else:
             grey = grey.point(lambda v: 0 if v <= lo else 255 if v >= hi else round(255 * (v - lo) / (hi - lo)))
-        Image.merge("RGBA", (grey, grey, grey, alpha)).save(f, optimize=True)
+        out = Image.merge("RGB", (grey, grey, grey))
+        if style == "theme":
+            down = Image.linear_gradient("L").resize(im.size)
+            across = Image.linear_gradient("L").rotate(90).resize(im.size)
+            out = Image.composite(out.point(ramp(last)), out.point(ramp(first)), Image.blend(down, across, 0.5))
+        Image.merge("RGBA", (*out.split(), alpha)).save(f, optimize=True)
 
 
 def _preset_meta(folder: Path) -> dict:
     """A theme folder's preset.toml: its title and the colours the menu and splash take from it."""
     meta = {"title": folder.name, "description": "", "muted": "#baabd3", "bar": SPLASH_BAR,
-            "standalone": False, "plain": False, "icons": "", "tip": None, "version": None}
+            "standalone": False, "plain": False, "icons": "", "tints": None, "tip": None, "version": None}
     try:
         got = tomllib.loads((folder / "preset.toml").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -4479,6 +4503,9 @@ def _preset_meta(folder: Path) -> dict:
     bar = got.get("bar")
     if isinstance(bar, list) and len(bar) == 2 and all(isinstance(c, str) and colour.fullmatch(c) for c in bar):
         meta["bar"] = (bar[0], bar[1])
+    tints = got.get("tints")                                # what `theme` icons are drawn in
+    if isinstance(tints, list) and len(tints) == 4 and all(isinstance(c, str) and colour.fullmatch(c) for c in tints):
+        meta["tints"] = tuple(tints)
     meta["standalone"] = got.get("standalone") is True      # its own layout: the theme isn't laid under it
     meta["plain"] = got.get("plain") is True                # the plain choice, in place of Ventoy's own look
     if got.get("icons") in ICON_STYLES:                     # how its icons are drawn, unless a pack is picked
@@ -4516,6 +4543,7 @@ def _look_choices(mnt: Path) -> tuple[dict[str, dict], dict[str, dict]]:
         themes["off"] = {"title": "Off", "description": "Ventoy's own look: no theme, no icons.", "plain": False}
     packs = {"auto": {"title": "Automatic", "description": "The theme's own style: logos in colour, or grey where it asks for that."},
              "logos": {"title": "Logos", "description": "The tools' own logos in colour, and your icons from byo/icons/."},
+             "theme": {"title": "Theme colors", "description": "The same icons, redrawn in the theme's colors."},
              "grey": {"title": "Greyscale", "description": "The same icons in shades of grey."}}
     for d in sorted((src / "icon-packs").glob("*/")):
         if SAFE_NAME.fullmatch(d.name) and d.name not in packs and d.name != "off":
@@ -4548,8 +4576,8 @@ def _build_look(cfg: Config, mnt: Path, look: dict, new: Path, frames: bool = Tr
     preset = src / "presets" / theme if themed and theme != "default" else None
     meta = _preset_meta(preset or src)
     icons = look["icons"] if look["icons"] in packs else "auto"
-    style = "grey" if icons == "grey" else meta["icons"] if icons == "auto" else ""
-    pack = src / "icon-packs" / icons if icons not in ("auto", "logos", "grey", "off") else None
+    style = icons if icons in ICON_STYLES else meta["icons"] if icons == "auto" else ""
+    pack = src / "icon-packs" / icons if icons not in ("auto", "logos", "off", *ICON_STYLES) else None
     shutil.rmtree(new, ignore_errors=True)
     new.mkdir(parents=True)
 
@@ -4579,8 +4607,11 @@ def _build_look(cfg: Config, mnt: Path, look: dict, new: Path, frames: bool = Tr
             for layer in (src / "icons", preset / "icons" if preset else None, src / "mine" / "icons", pack):
                 if layer and layer.is_dir():
                     lay(layer, new / "icons", skip=apart)
-            if style and (new / "icons").is_dir():
-                _restyle_icons(new / "icons", style)
+            files = sorted((new / "icons").glob("*.png"))
+            if style == "theme":        # the row of keys too, or it stands out
+                files += sorted(new.glob("key_*.png"))
+            if style and files:
+                _restyle_icons(files, style, meta["tints"] or _tints(meta["bar"]))
     # the splash: your own (set on the stick, or byo/splash.png), else the theme's
     mine, custom = src / "mine" / "splash.png", mnt / LOOK_DIR / "splash.png"
     own = preset / "splash.png" if preset and (preset / "splash.png").is_file() else src / "splash.png"
@@ -5353,7 +5384,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("theme", help="show or change a stick's look: theme, icons, background, splash")
     p.add_argument("stick", help="mount point of the Ventoy data partition")
     p.add_argument("--theme", metavar="ID", help="a preset theme, or `default`; `off` is the plain one (Standby)")
-    p.add_argument("--icons", metavar="ID", help="`auto` (the theme's own style, the default), `logos`, `grey`, an icon pack, or `off`")
+    p.add_argument("--icons", metavar="ID", help="`auto` (the theme's own style, the default), `logos`, `theme` (in the theme's colors), `grey`, an icon pack, or `off`")
     p.add_argument("--background", metavar="PICTURE", help="your own background, or `theme` for the theme's")
     p.add_argument("--dim", type=int, default=0, metavar="PERCENT",
                    help="darken your background this much (0-90), so the menu stays readable")

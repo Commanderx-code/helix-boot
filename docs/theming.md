@@ -54,14 +54,17 @@ any, yours from `byo/icons/`, then the icon pack you picked. The splash is yours
 when you have your own.
 
 Icons can also be redrawn: `--icons grey` shows them all in shades of grey (a
-flat one-colour icon turns white), `--icons logos` keeps them in colour, and
+flat one-color icon turns white), `--icons theme` in the theme's own colors
+(yours from `byo/icons/` too), `--icons logos` keeps them in color, and
 the default, `auto`, leaves it to the theme (Standby and Poly dark ask for
 grey). That needs Pillow; without it they stay in colour.
 
 A preset is a folder, `theme/presets/<id>/`, holding what differs from the
 theme: `theme.txt`, the background and splash, the box images, any icons of
 its own (`icons/`), and `preset.toml` (title, description, the `muted` text colour for
-Ventoy's tips and version, and the loading bar's two colours). To add one, put
+Ventoy's tips and version, the loading bar's two colors, and the four
+`tints` of `--icons theme`: shadows, upper left, lower right, highlights; without
+them they follow the loading bar's). To add one, put
 its 16:9 picture in `docs/artwork/themes/<id>.png`, add it to `PRESETS` in
 `theme/build-theme.py` (with where its footer rule leaves room for the hotkey
 row and Ventoy's version text) and re-run it.

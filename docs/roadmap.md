@@ -5,7 +5,6 @@
 | Planned | |
 |---|---|
 | A code-signed `HelixBoot.exe` | So Windows shows a verified publisher. The [signing policy](code-signing.md) is in place; the application to SignPath Foundation is next. |
-| Icon sets per theme | The same icons redrawn in each theme's colours. |
 
 **Shipped**
 
@@ -20,6 +19,7 @@
 | | Theme builder: seven themes, icon styles, your own background and splash, saved looks | 0.6.0 – 0.6.6 |
 | | One icon set from the HELIXBOOT collection | 0.6.7 |
 | | Hotkeys as a row of icons; a power menu on L, Memtest86+ on F1 | 0.6.8 |
+| | Icons in each theme's own colors | next |
 | Windows app | `HelixBoot.exe`: install, update, packs, an update summary first | 0.1 – 0.6.4 |
 | | The Look window, Check stick, newer-version notices | 0.6.0 – 0.6.6 |
 | | A dark, compact look and the HB logo; adds the splash and menu keys like Linux | 0.6.8 – 0.6.9 |

@@ -41,6 +41,7 @@ SCROLL = (35, 18, 55, 255)
 DIM = (6, 3, 14)              # what the splash dims the artwork towards
 TITLE = "Helix Steel"
 DESCRIPTION = "Brushed metal and a framed wireframe helix."
+TINTS = ("#0c1624", "#28dcf0", "#9a5cff", "#f4fbff")   # `--icons theme`: shadows, upper left, lower right, highlights
 HOTKEYS = "87%"               # the hotkey row's top in theme.txt: above the artwork's footer rule
 VERSION = ("78%", "91%")      # Ventoy's version text: [left, top], in the metal strip under the raised rule
 
@@ -49,15 +50,15 @@ VERSION = ("78%", "91%")      # Ventoy's version text: [left, top], in the metal
 # `helix theme` switches a stick between them.
 PRESETS = {
     "moon": dict(title="Helix Moon", description="Bright helix and a moon over dark hills.",
-                 hotkeys="91%", version=None),
+                 hotkeys="91%", version=None, tints=("#080f30", "#8fd0ff", "#4a6bff", "#f2f8ff")),
     "horizon": dict(title="Helix Horizon", description="A planet's glowing rim behind the helix.",
-                    hotkeys="91%", version=None),
+                    hotkeys="91%", version=None, tints=("#150a34", "#cf8bff", "#6a4cff", "#fbf2ff")),
     "nebula": dict(title="Helix Nebula", description="A thin helix in a purple nebula.",
-                   hotkeys="89%", version=("78%", "91%")),
+                   hotkeys="89%", version=("78%", "91%"), tints=("#1a0830", "#ff5cd6", "#8446ff", "#ffecfc")),
     "circuit": dict(title="Helix Circuit", description="Circuit traces around a wireframe helix.",
-                    hotkeys="89%", version=("78%", "91%")),
+                    hotkeys="89%", version=("78%", "91%"), tints=("#031426", "#00ece0", "#1e6eff", "#e8ffff")),
     "scope": dict(title="Helix Scope", description="A large helix inside crosshair rings.",
-                  hotkeys="89%", version=("78%", "91%")),
+                  hotkeys="89%", version=("78%", "91%"), tints=("#04201c", "#5cf2b4", "#009fc4", "#eefff8")),
 }
 # Other people's GRUB themes, kept as presets with their own layout, boxes and fonts (see each
 # folder's NOTICE.md). Their files are committed as adapted; only the splash, in these colours
@@ -466,11 +467,13 @@ def fallback_icons(out: Path) -> None:
         pen.save(cls, out)
 
 
-def preset_toml(title: str, description: str, version: tuple[str, str] | None) -> str:
+def preset_toml(title: str, description: str, version: tuple[str, str] | None, tints: tuple[str, ...]) -> str:
     """preset.toml for the theme or one of its presets, all in the theme's palette."""
+    colours = ", ".join(f'"{c}"' for c in tints)
     return (f'title = "{title}"\ndescription = "{description}"\n'
             f'muted = "{hexc(MUTED)}"                 # ventoy.json: the tip line and Ventoy\'s version text\n'
             f'bar = ["{hexc(CYAN)}", "{hexc(ACCENT)}"]     # the splash\'s loading bar, left to right\n'
+            f'tints = [{colours}]     # `theme` icons: shadows, upper left, lower right, highlights\n'
             + (f'version = ["{version[0]}", "{version[1]}"]     # Ventoy\'s version text, above the footer rule\n'
                if version else ""))
 
@@ -486,7 +489,7 @@ def themed() -> None:
     slider()
     icons()
     key_icons()
-    (out_dir() / "preset.toml").write_text(preset_toml(TITLE, DESCRIPTION, VERSION), encoding="utf-8")
+    (out_dir() / "preset.toml").write_text(preset_toml(TITLE, DESCRIPTION, VERSION, TINTS), encoding="utf-8")
 
 
 def presets() -> None:
@@ -501,7 +504,7 @@ def presets() -> None:
             ImageOps.fit(art.convert("RGB"), (W, H), method=Image.LANCZOS).save(out / "background.png", optimize=True)
         text = re.sub(rf"top = {HOTKEYS}(?=[-+])", f"top = {p['hotkeys']}", theme_txt.replace(TITLE, p["title"]))
         (out / "theme.txt").write_text(text, encoding="utf-8")
-        (out / "preset.toml").write_text(preset_toml(p["title"], p["description"], p["version"]), encoding="utf-8")
+        (out / "preset.toml").write_text(preset_toml(p["title"], p["description"], p["version"], p["tints"]), encoding="utf-8")
 
 
 def imported() -> None:

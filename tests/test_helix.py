@@ -1370,7 +1370,7 @@ class TestFetchAndSync(Base):
         report = json.loads(out)
         self.assertEqual(report["look"], cr.LOOK_DEFAULT)
         self.assertEqual([t["id"] for t in report["themes"]], ["default", "night", "off"])
-        self.assertEqual([t["id"] for t in report["icon_packs"]], ["auto", "logos", "grey", "badges", "off"])
+        self.assertEqual([t["id"] for t in report["icon_packs"]], ["auto", "logos", "theme", "grey", "badges", "off"])
 
     def test_your_own_splash_and_icons_beat_a_preset(self):
         (self.repo / "byo/icons").mkdir(parents=True)
@@ -1513,6 +1513,40 @@ class TestFetchAndSync(Base):
         self.assertTrue(red()[0] == red()[1] == red()[2])
         self.look(icons="auto")
         self.assertEqual(red(), (200, 40, 40, 255))
+
+    @unittest.skipUnless(importlib.util.find_spec("PIL"), "redrawn icons need Pillow")
+    def test_icons_in_the_themes_colors(self):
+        from PIL import Image
+        built, _ = self.themed_repo()
+        theme = self.repo / "theme"
+        shaded = Image.linear_gradient("L").resize((40, 40)).convert("RGBA")       # black at the top to white
+        shaded.putpixel((0, 0), (0, 0, 0, 0))                                      # and a see-through corner
+        shaded.save(theme / "icons/systemrescue.png")
+        Image.new("RGBA", (40, 40), (200, 40, 40, 255)).save(theme / "icons/vtoydir.png")        # one flat color
+        Image.new("RGBA", (40, 40), (0, 200, 0, 255)).save(theme / "key_tools.png")              # the row of keys
+        with open(theme / "preset.toml", "a") as f:
+            f.write('\ntints = ["#200000", "#ff0000", "#800000", "#ffeeee"]\n')
+        other = theme / "presets/other"                                            # names no tints of its own
+        other.mkdir()
+        (other / "theme.txt").write_text('desktop-image: "background.png"\n')
+        (other / "background.png").write_bytes(b"other background")
+        (other / "preset.toml").write_text('title = "Other"\nbar = ["#00ff00", "#006000"]\n')
+        self.assertEqual(self.sync(init=False)[0], 0)
+        at = lambda name, *xy: Image.open(built / f"icons/{name}.png").convert("RGBA").getpixel(xy)  # noqa: E731
+        plain = at("systemrescue", 20, 20)
+        self.assertEqual(self.look(icons="theme")[0], 0)
+        self.assertEqual(at("systemrescue", 20, 0), (32, 0, 0, 255))               # the shadows
+        self.assertEqual(at("systemrescue", 20, 39), (255, 238, 238, 255))         # the highlights
+        self.assertEqual(at("systemrescue", 0, 0)[3], 0)                           # its shape is kept
+        self.assertGreater(at("../key_tools", 1, 1)[0], 200)                       # the row of keys goes along
+        first, last = at("vtoydir", 1, 1), at("vtoydir", 38, 38)
+        self.assertGreater(first[0], last[0] + 80)                                 # from one color to the other
+        self.assertEqual((first[1:3], last[1:3]), ((0, 0), (0, 0)))
+        self.assertEqual(self.look(theme="other")[0], 0)                           # follows the theme
+        r, g, b, _ = at("vtoydir", 1, 1)
+        self.assertTrue(g > 200 and r == b == 0, (r, g, b))
+        self.look(icons="logos")
+        self.assertEqual(at("systemrescue", 20, 20), plain)
 
     def test_a_plain_preset_stands_in_for_ventoys_own_look(self):
         built, menu = self.themed_repo()

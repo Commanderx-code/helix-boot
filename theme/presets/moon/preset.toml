@@ -2,3 +2,4 @@ title = "Helix Moon"
 description = "Bright helix and a moon over dark hills."
 muted = "#baabd3"                 # ventoy.json: the tip line and Ventoy's version text
 bar = ["#00dceb", "#b55eff"]     # the splash's loading bar, left to right
+tints = ["#080f30", "#8fd0ff", "#4a6bff", "#f2f8ff"]     # `theme` icons: shadows, upper left, lower right, highlights
