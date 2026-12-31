@@ -13,6 +13,10 @@ tagged releases also publish the Windows app.
 ### Changed
 - The Linux window knows Ventoy 1.1.19's checksum.
 
+### Fixed
+- `--forget-sign-in` in the Linux installers: it refuses to run as root or with
+  `--dry-run`, and with `--online-pack` it goes on to get the public pack.
+
 ## [0.8.1] - 2026-12-02
 
 ### Added
