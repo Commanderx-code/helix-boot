@@ -37,3 +37,7 @@ set  PhoenixPE\Tweaks\Wallpaper.script | fb_UserProfilePic   | {addon}\profile.p
 set  PhoenixPE\Tweaks\Theme.script     | cmb_SystemThemeMode | Dark
 set  PhoenixPE\Tweaks\Theme.script     | cmb_AppThemeMode    | Dark
 set  PhoenixPE\Tweaks\Theme.script     | cmb_ColorProfile    | Seafoam Teal
+
+# From Windows 11 26H2, StartAllBack's Windows 11 theme breaks the Start menu and
+# doubles Explorer's ribbon (PhoenixPE issue 195)
+set  PhoenixPE\Shell\051-StartAllBack.script | cmb_Theme     | Kinda 10

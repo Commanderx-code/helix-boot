@@ -6,6 +6,11 @@ tagged releases also publish the Windows app.
 
 ## [Unreleased]
 
+### Changed
+- **Lazarus PE builds from Windows 11 26H2** (build 26300) with PhoenixPE
+  2026.10.25. The preset uses StartAllBack's *Kinda 10* theme, which keeps the
+  Start menu working there.
+
 ## [0.8.2] - 2026-12-31
 
 ### Added

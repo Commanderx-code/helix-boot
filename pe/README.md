@@ -42,7 +42,7 @@ launcher itself ([`lazarus/`](lazarus/), settings in
 | | |
 |---|---|
 | Build host | Windows 10/11 **x64**. On Linux, `pe/vm/build-vm.sh` makes a VM for you (below). |
-| Source | A **Windows 11 22H2 or 23H2** ISO for the PE (see [Which Windows to build from](#which-windows-to-build-from)), and a current Windows 11 ISO (24H2/25H2) for the build VM and the PE's boot manager. |
+| Source | A **Windows 11 26H2** ISO for the PE (see [Which Windows to build from](#which-windows-to-build-from)). The build VM can run any current Windows 11. |
 | Disk | ~40 GB free on Linux for the VM (its disk grows as it fills, up to 64 GB) |
 | PhoenixPE | Latest release from [PhoenixPE releases](https://github.com/PhoenixPE/PhoenixPE/releases). It bundles the PEBakery build engine. With the build VM, save the `PhoenixPE-*.7z` in `~/.local/share/helix-boot/vm/` (`commander-rescue/vm` for a VM made before the rename) and it goes onto the transfer disk for you. |
 
@@ -108,6 +108,10 @@ you already have, checked against GitHub's checksum for that release (the one
 on the build VM's transfer disk is found, and checked, by itself). Run it again any time: it changes
 only what differs.
 
+**A newer PhoenixPE.** Rename the old `C:\PhoenixPE` first, or the script keeps
+using it. Programs ticked by hand in PEBakery are in that old folder: tick them
+again in the new one.
+
 **Editions.** A Windows ISO usually holds several (Home, Pro, Education); the PE
 they make is the same, and no product key or activation is involved. Pro is
 taken when the disc has it, the only edition when it has one, and otherwise the
@@ -115,7 +119,7 @@ script lists them for `-Edition Home`. PhoenixPE is tested with Pro, and doesn't
 support Windows S.
 
 Still yours to do: the Defender exclusion (step 3) before the first build, extra
-drivers (step 5), and the newer boot manager afterwards
+drivers (step 5), and for a 22H2 or 23H2 source the newer boot manager afterwards
 ([Which Windows to build from](#which-windows-to-build-from)).
 
 ## Build steps
@@ -191,9 +195,14 @@ The same by hand:
 
 ## Which Windows to build from
 
-Build from **Windows 11 22H2 or 23H2** (build 22621/22631), as PhoenixPE
-recommends: on 24H2 and later the PE's Start menu doesn't open. Microsoft only
-offers the newest release, so make the older ISO with
+Build from **Windows 11 26H2** (build 26300) with PhoenixPE 2026.10.25 or newer.
+PhoenixPE recommends 26300.9457, and its boot manager needs no replacing. The
+preset sets StartAllBack to its *Kinda 10* theme, because the Windows 11 theme
+breaks the Start menu on 26H2.
+
+Avoid 24H2 and 25H2: the PE's Start menu doesn't open. **22H2 and 23H2** (build
+22621/22631) also work. Microsoft only offers the newest release, so make the
+older ISO with
 [UUP dump](https://uupdump.net), which assembles it on Linux from Microsoft's
 own update files (search `22631 amd64`, pick *Windows 11, version 23H2*,
 English, Pro, and run its Linux script; it needs `aria2 cabextract wimlib

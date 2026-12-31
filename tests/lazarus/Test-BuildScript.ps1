@@ -115,6 +115,9 @@ $r = Run $one $pe
 Expect 'the only edition' (Row $pe 'script.project' '%SourceInstallWimImage%') '1'
 Expect 'fallback languages' (Row $pe 'script.project' '%SourceFallbackLang%') 'en-US|en-US|de-DE'
 Expect '24H2 is warned about' ($r.Text -match 'Start menu') $true
+$new = New-Disc 'new' @('Windows 11 Pro') 26300
+$r = Run $new $pe
+Expect '26H2 is taken without a warning' "$($r.Ok) $($r.Text -match 'WARNING')" 'True False'
 
 # Not a Windows disc; not a PhoenixPE; a PhoenixPE that has changed
 New-Item -ItemType Directory -Force (Join-Path $Work 'empty') | Out-Null
