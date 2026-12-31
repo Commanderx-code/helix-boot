@@ -234,6 +234,11 @@ def where_text(d: dict) -> str:
     return f"{d['Ventoy']}:" if d.get("Ventoy") else ", ".join(f"{x}:" for x in d["Letters"])
 
 
+def repair_target(d: dict) -> str:
+    """What `repair` is given for a stick: its drive."""
+    return stick_path(d)
+
+
 def repair_question(d: dict) -> str:
     return (f"Have Windows repair the filesystem on {d['Ventoy']}:?\n\n"
             f"This runs chkdsk {d['Ventoy']}: /f. It is for a stick that an update or a "
@@ -1280,7 +1285,7 @@ def gui(selftest: bool = False) -> int:
                                      "so there's nothing to repair.")
             return
         if messagebox.askokcancel(APP, repair_question(d)):
-            work(lambda target, progress: repair(target), stick_path(d), done=lambda text: text)
+            work(lambda d, progress: repair(repair_target(d)), d, done=lambda text: text)
 
     def open_folder():
         path = user_dir() / "byo"

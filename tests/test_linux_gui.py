@@ -381,6 +381,21 @@ class TestRepairAndBootScript(unittest.TestCase):
         self.assertIn("fsck couldn't repair /dev/sdb1", str(failed))
         self.assertEqual(calls[-1], ("mount", "/dev/sdb1"))             # mounted again whatever happened
 
+    def test_a_stick_too_damaged_to_mount_is_still_repaired(self):
+        with mock.patch.object(gui, "check_vm", lambda dev: None), \
+                mock.patch.object(gui, "mount", side_effect=AssertionError("mounted before the repair")):
+            target = gui.repair_target({"Path": "/dev/sdb", "Ventoy": "/dev/sdb1"})
+        calls = []
+        with mock.patch.object(app, "usb_disks", lambda: [{"Ventoy": "/dev/sdb1"}]), \
+                mock.patch.multiple(gui, mounted_at=lambda part: "", root_tool=lambda n: f"/usr/sbin/{n}",
+                                    mount=lambda part: calls.append(("mount", part)) or "/m",
+                                    as_root=lambda cmd, feed="", timeout=0: calls.append(("root", cmd[1:])) or (1, "")), \
+                redirect_stdout(io.StringIO()):
+            self.assertIn("were repaired", gui.repair(target))
+            self.assertEqual(calls, [("root", ["-y", "/dev/sdb1"]), ("mount", "/dev/sdb1")])
+            with self.assertRaisesRegex(app.RescueError, "isn't a Helix Boot stick"):
+                gui.repair("/dev/nvme0n1p2")
+
     def test_repair_refuses_what_isnt_a_mounted_partition(self):
         with mock.patch.object(gui, "run", lambda cmd, timeout=60, **kw: "/dev/mapper/x[/@home]\n"), \
                 mock.patch.object(gui, "mounted_at", lambda part: ""):

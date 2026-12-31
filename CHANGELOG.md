@@ -17,6 +17,8 @@ tagged releases also publish the Windows app.
   from `/run`, where root's checked copy of Ventoy was unpacked. It now goes where
   programs may run, and a failure of Ventoy's script is no longer reported as a
   missing password.
+- **Repair stick on Linux** works on a stick too damaged to mount. It mounted the
+  stick first, so the sticks that needed it most couldn't be repaired.
 
 ## [0.8.2] - 2026-12-31
 
