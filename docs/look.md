@@ -8,7 +8,7 @@ choice is kept on the stick, so a refresh doesn't undo it:
 ./theme.sh --menu                           # choose from numbered lists, with a preview
 ./theme.sh --theme nebula                   # a preset: moon, horizon, nebula, circuit, scope (default: Helix Steel)
 ./theme.sh --theme standby                  # the plain one (also --theme off); poly-dark is another
-./theme.sh --icons off                      # no icons, just names (--icons grey, --icons badges)
+./theme.sh --icons off                      # no icons, just names (--icons theme, --icons grey, --icons badges)
 ./theme.sh --background ~/pic.jpg --dim 40  # your own picture behind the menu, darkened 40 %
 ./theme.sh --splash ~/pic.png               # your own picture before the menu (--splash off: none)
 ./theme.sh --preview out.png --theme scope  # a picture of how it would look; the stick is untouched
@@ -54,6 +54,7 @@ takes the place of Ventoy's own white look, which `theme = ""` under
 |---|---|
 | `auto` | the theme's own style: the icons in colour, or grey on Standby and Poly dark (the default) |
 | `logos` | the default icons in colour, and yours from `byo/icons/` |
+| `theme` | the same icons in the theme's own colors: cyan and violet on Steel, pink on Nebula, blue on Circuit, … |
 | `grey` | the same icons in shades of grey; a flat one-colour icon turns white |
 | `badges` | two-letter badges in place of the tools' icons |
 | `off` | no icons, just the names |

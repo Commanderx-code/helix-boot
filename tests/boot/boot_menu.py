@@ -177,8 +177,9 @@ def regions(theme_txt: str) -> tuple[tuple, tuple]:
     return beside, (left + 0.01, top + 0.01, left + min(width, 0.45) - 0.01, top + height * 0.6)
 
 
-def check_theme(cr, cfg, stick: Path, disk: Path, theme: str, firmware: str, out: Path, work: Path) -> list[str]:
-    look, pictures = cr.look_changes(stick, theme=theme, splash="theme")
+def check_theme(cr, cfg, stick: Path, disk: Path, theme: str, firmware: str, out: Path, work: Path,
+                icons: str = "auto") -> list[str]:
+    look, pictures = cr.look_changes(stick, theme=theme, splash="theme", icons=icons)
     cr.set_look(cfg, stick, look, pictures)
     for folder in ("ventoy", cfg.iso_root):
         subprocess.run(["mdeltree", "-i", f"{disk}@@1M", f"::/{folder}"], capture_output=True,
@@ -251,6 +252,7 @@ def check_image(image: Path, firmware: str, out: Path, work: Path) -> list[str]:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--themes", help="comma-separated theme ids (default: every one)")
+    ap.add_argument("--icons", default="auto", help="the icon style or pack to show (default: auto, the theme's own)")
     ap.add_argument("--firmware", choices=["uefi", "bios", "both"], default="uefi")
     ap.add_argument("--out", type=Path, default=Path(__file__).resolve().parent / "out")
     ap.add_argument("--image", type=Path, help="boot this disk image, made elsewhere, and check the menu comes up")
@@ -285,7 +287,7 @@ def main() -> int:
         problems = []
         for firmware in firmwares:
             for theme in themes:
-                found = check_theme(cr, cfg, stick, disk, theme, firmware, args.out, work)
+                found = check_theme(cr, cfg, stick, disk, theme, firmware, args.out, work, args.icons)
                 print(f"  {'FAIL' if found else 'ok  '} {theme} ({firmware})")
                 problems += found
     shots = sorted(args.out.glob("*-main.png")) + sorted(args.out.glob("*-folder.png")) \

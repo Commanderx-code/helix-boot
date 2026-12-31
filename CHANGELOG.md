@@ -6,6 +6,12 @@ tagged releases also publish the Windows app.
 
 ## [Unreleased]
 
+### Added
+- **Theme colors**, an icon style: the same icons, redrawn in the colors of the
+  theme they are on, your own from `byo/icons/` and the row of keys included. Pick it under *Icons*
+  in the Look window, or with `./theme.sh --icons theme`. The full-color icons
+  stay the default.
+
 ## [0.9.0] - 2026-12-31
 
 ### Added

@@ -2,4 +2,5 @@ title = "Helix Scope"
 description = "A large helix inside crosshair rings."
 muted = "#baabd3"                 # ventoy.json: the tip line and Ventoy's version text
 bar = ["#00dceb", "#b55eff"]     # the splash's loading bar, left to right
+tints = ["#04201c", "#5cf2b4", "#009fc4", "#eefff8"]     # `theme` icons: shadows, upper left, lower right, highlights
 version = ["78%", "91%"]     # Ventoy's version text, above the footer rule
