@@ -6,6 +6,8 @@ tagged releases also publish the Windows app.
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-31
+
 ### Added
 - **My private pack in Get latest pack:** the whole stick as one file, behind a
   sign-in of its own. It resumes, is checked against the server's checksum, and
@@ -938,7 +940,8 @@ First release.
 - CI: unit tests, ShellCheck, a weekly live download-and-verify of every tool,
   and a Windows build that publishes releases.
 
-[Unreleased]: https://github.com/Commanderx-code/helix-boot/compare/v0.8.2...HEAD
+[Unreleased]: https://github.com/Commanderx-code/helix-boot/compare/v0.8.3...HEAD
+[0.8.3]: https://github.com/Commanderx-code/helix-boot/compare/v0.8.2...v0.8.3
 [0.8.2]: https://github.com/Commanderx-code/helix-boot/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/Commanderx-code/helix-boot/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/Commanderx-code/helix-boot/compare/v0.7.7...v0.8.0
