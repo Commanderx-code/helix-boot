@@ -24,6 +24,7 @@ too: Ventoy's wimboot plugin comes with the stick.
 | | DBAN (BIOS boot only) | SourceForge · md5 |
 | Live Operating Systems | **Lazarus PE**, your own [PhoenixPE](https://github.com/PhoenixPE/PhoenixPE) Windows 11 build | built locally · [guide](../pe/README.md) |
 | | Hiren's BootCD PE | hirensbootcd.org · unverified |
+| | SystemRescue | SourceForge · sha512 |
 | | Active@ Data Studio | [bring your own](../byo/README.md) |
 | Partition Tools | GParted Live | SourceForge · sha512 |
 | Password Removal | *bring your own* (e.g. Jayro's Lockpick, Passware Kit Forensic) | [`byo/`](../byo/README.md) |

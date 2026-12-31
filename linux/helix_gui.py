@@ -203,6 +203,7 @@ VERIFIED: dict[str, str] = {}                               # Ventoy archive -> 
 VENTOY_SHA256 = {
     "ventoy-1.1.17-linux.tar.gz": "7fb4ed08cef6a6b4d39dd19260d8c80291a78dfdf9af7d461571e23cbbc43805",
     "ventoy-1.1.18-linux.tar.gz": "d86ff9de63d94c8b8f1f6b14d23c55af4b88e8207bf2893890892a6a97b1ad54",
+    "ventoy-1.1.19-linux.tar.gz": "7eaa775fc5ecaef75ee81b5f0e98c976560db8e1d4032190ea8d70144da1e4a9",
 }
 VENTOY_SUMS = "https://github.com/ventoy/Ventoy/releases/download/v{version}/sha256.txt"
 RUN_VENTOY = r'''

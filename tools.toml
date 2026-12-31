@@ -102,7 +102,7 @@ description = "Securely erase disks. DESTROYS DATA. SSD or NVMe? Use Parted Magi
 id = "live"
 dir = "6-Live-Operating-Systems"
 title = "Live Operating Systems"
-description = "Full Windows PE desktops that run from the stick."
+description = "Windows PE desktops and a Linux rescue system that run from the stick."
 
 [[category]]
 id = "partitioning"
@@ -177,6 +177,19 @@ source = "url"
 url = "https://www.hirensbootcd.org/files/HBCD_PE_x64.iso"
 checksum = ["tofu"]
 description = "Ready-made Win11 PE with its own tool set. The Apps launcher works here too."
+
+[[tool]]
+name = "systemrescue"
+title = "SystemRescue"
+kind = "iso"
+category = "live"
+source = "sourceforge"
+project = "systemrescuecd"
+path = "/sysresccd-x86"
+asset = ['^systemrescue-[\d.]+-amd64\.iso$']
+version = 'systemrescue-([\d.]+)-amd64'
+checksum = [{ sibling = "{name}.sha512" }, { sibling = "{name}.sha256" }]
+description = "Linux rescue system: Btrfs, LUKS and LVM repair, chroot, ddrescue, network tools."
 
 # ── Imaging ───────────────────────────────────────────────────────────────
 [[tool]]
