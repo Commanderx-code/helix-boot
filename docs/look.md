@@ -59,6 +59,8 @@ takes the place of Ventoy's own white look, which `theme = ""` under
 | `badges` | two-letter badges in place of the tools' icons |
 | `off` | no icons, just the names |
 
+![The Theme colors icons on Helix Steel, Moon, Horizon, Nebula, Circuit and Scope](themes-colors.jpg)
+
 Your own pictures are resized to 1920×1080 with Pillow; without it, a PNG is
 used as it is. See the [theme notes](theming.md) for how the stick stores
 its look, and for adding a preset or an icon pack of your own.
