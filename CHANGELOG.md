@@ -11,6 +11,15 @@ tagged releases also publish the Windows app.
   2026.10.25. The preset uses StartAllBack's *Kinda 10* theme, which keeps the
   Start menu working there.
 
+### Fixed
+- **Linux window on Debian and Ubuntu:** Install and the Ventoy upgrade always
+  stopped with "the password wasn't given". Those systems don't let programs run
+  from `/run`, where root's checked copy of Ventoy was unpacked. It now goes where
+  programs may run, and a failure of Ventoy's script is no longer reported as a
+  missing password.
+- **Repair stick on Linux** works on a stick too damaged to mount. It mounted the
+  stick first, so the sticks that needed it most couldn't be repaired.
+
 ## [0.8.2] - 2026-12-31
 
 ### Added

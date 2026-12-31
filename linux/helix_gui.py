@@ -209,8 +209,20 @@ VENTOY_SUMS = "https://github.com/ventoy/Ventoy/releases/download/v{version}/sha
 RUN_VENTOY = r'''
 set -eu
 archive=$1; want=$2; shift 2
-work=$(mktemp -d /run/helix-boot.XXXXXX)
+work=
 trap 'rm -rf "$work"' EXIT INT TERM
+# A folder only root can write, on a filesystem programs may run from: /run often isn't one
+# (Debian and Ubuntu mount it noexec), and then Ventoy's script couldn't be started.
+for base in /run /var/lib /root /tmp; do
+  work=$(mktemp -d "$base/helix-boot.XXXXXX" 2>/dev/null) || continue
+  printf '#!/bin/sh\n' > "$work/try" && chmod 700 "$work/try" && "$work/try" 2>/dev/null && break
+  rm -rf "$work"
+  work=
+done
+if [ -z "$work" ]; then
+  echo "No folder on this system lets root run Ventoy's script; nothing was written" >&2
+  exit 96
+fi
 cp -- "$archive" "$work/ventoy.tar.gz"
 if ! echo "$want  $work/ventoy.tar.gz" | sha256sum -c --status -; then
   echo "Ventoy's archive is not the one that was verified; nothing was written" >&2
@@ -219,7 +231,11 @@ fi
 mkdir "$work/x"
 tar -xzf "$work/ventoy.tar.gz" -C "$work/x" --no-same-owner
 cd "$work"/x/ventoy-*/
-./Ventoy2Disk.sh "$@"
+code=0
+./Ventoy2Disk.sh "$@" || code=$?
+# 126 and 127 are how pkexec says it got no password: the script's own go by another number
+[ "$code" -lt 126 ] || code=98
+exit "$code"
 '''
 
 
@@ -374,10 +390,25 @@ def repair_question(d: dict) -> str:
             "was damaged may be lost. Close anything that has the stick open first.")
 
 
+def repair_target(d: dict) -> str:
+    """The stick's data partition, and not where it is mounted: one that is damaged badly enough
+    can't be mounted, and that is the one that needs the repair."""
+    check_vm(d["Path"])
+    return d["Ventoy"]
+
+
 def repair(target: str, run_=None) -> str:
-    """Unmount the stick, have fsck repair it as root, and mount it again."""
-    part = run(["findmnt", "-no", "SOURCE", "--target", str(target)]).strip().split("[")[0]
-    if not re.fullmatch(r"/dev/[A-Za-z0-9]+", part) or not mounted_at(part):
+    """Have fsck repair a stick (its data partition, or where it is mounted) as root, unmounted
+    for as long as that takes."""
+    if str(target).startswith("/dev/"):
+        part = str(target)
+        if not any(d["Ventoy"] == part for d in app.usb_disks()):
+            raise RescueError(f"{part} isn't a Helix Boot stick's partition")
+    else:
+        part = run(["findmnt", "-no", "SOURCE", "--target", str(target)]).strip().split("[")[0]
+        if not mounted_at(part):
+            raise RescueError(f"{target} isn't a mounted stick")
+    if not re.fullmatch(r"/dev/[A-Za-z0-9]+", part):
         raise RescueError(f"{target} isn't a mounted stick")
     fsck = root_tool("fsck")
     print(f"\nRepairing the filesystem on {part} (fsck -y) …")
@@ -467,7 +498,7 @@ def on_linux() -> None:
         all_disks=all_disks, disk_identity=disk_identity, stick_path=stick_path, where_text=where_text,
         wait_for_ventoy_letter=wait_for_stick, ventoy_dir=ventoy_dir, pack_ventoy_dir=pack_ventoy_dir,
         ventoy_command=ventoy_command, run_ventoy=run_ventoy, name_stick=name_stick, boot_script=boot_script,
-        repair=repair, repair_question=repair_question, open_path=open_path, eject=eject,
+        repair=repair, repair_target=repair_target, repair_question=repair_question, open_path=open_path, eject=eject,
     ).items():
         setattr(app, name, mine)
     app.SYSTEM = "system"
