@@ -6,6 +6,13 @@ tagged releases also publish the Windows app.
 
 ## [Unreleased]
 
+### Added
+- **SystemRescue** is back, under Live Operating Systems: a Linux system for
+  Btrfs, LUKS and LVM repairs, next to the two Windows PE desktops.
+
+### Changed
+- The Linux window knows Ventoy 1.1.19's checksum.
+
 ## [0.8.1] - 2026-12-02
 
 ### Added
