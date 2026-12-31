@@ -147,10 +147,10 @@ class TestLinuxInstaller(unittest.TestCase):
         self.assertIn("--forget-sign-in cannot be combined with --dry-run", r.stderr)
         self.assertNotIn("ARGS:", r.stdout)
 
-    def test_menu_lists_friends_pack(self):
+    def test_menu_lists_private_pack(self):
         r = self.run_it(stdin="q\n")
         self.assertIn("8)", r.stdout)
-        self.assertIn("friends pack", r.stdout)
+        self.assertIn("private pack", r.stdout)
 
     def test_online_and_friends_pack_exclusive(self):
         r = self.run_it("install", "--online-pack", "--friends-pack")

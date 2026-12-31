@@ -23,6 +23,7 @@ import unittest.mock
 import urllib.error
 import urllib.request
 import zipfile
+from base64 import b64encode
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
@@ -3979,6 +3980,68 @@ sys.stdout.write(out.decode())
         self.assertIn("GOT amy 6", r.stdout, r.stderr)
         self.assertNotIn("s3cret", r.stdout)
 
+    # ── "mine": one whole file with its checksum beside it, behind a sign-in of its own ──
+    def serve(self, data, listed=None, auth="Basic " + b64encode(b"me:pw").decode()):
+        """A server for MY_PACK that answers ranges, and 401 without the sign-in. Returns the requests it had."""
+        seen, listed = [], listed or hashlib.sha256(data).hexdigest()
+
+        def urlopen(req, timeout=None):
+            seen.append((req.full_url, req.get_header("Range")))
+            if req.unredirected_hdrs.get("Authorization") != auth:
+                self.refused()
+            body = f"{listed}  helix-pack.zip\n".encode() if req.full_url.endswith(".sha256") else data
+            start = int((req.get_header("Range") or "bytes=0-")[6:-1])
+            r = io.BytesIO(body[start:])
+            r.status, r.headers, r.url = 206 if start else 200, {"Content-Length": str(len(body) - start)}, req.full_url
+            return r
+        p = unittest.mock.patch("urllib.request.urlopen", urlopen)
+        p.start()
+        self.addCleanup(p.stop)
+        return seen
+
+    def test_my_pack_downloads_once_and_keeps_its_own_sign_in(self):
+        cr.save_friends_sign_in("amy", "friend")
+        seen = self.serve(b"pack one")
+        ask = unittest.mock.Mock(return_value=("me", "pw"))
+        got, _ = self.quiet(cr.online_pack, self.cfg, None, channel="mine", ask=ask)
+        self.assertEqual(got.read_bytes(), b"pack one")
+        self.assertEqual(cr.load_friends_sign_in("mine"), ("me", "pw"))
+        self.assertEqual(cr.load_friends_sign_in(), ("amy", "friend"))      # neither is used for the other
+        self.assertTrue(all(url.startswith(cr.MY_PREFIX) for url, _ in seen))
+        seen.clear()
+        again, _ = self.quiet(cr.online_pack, self.cfg, None, channel="mine", ask=ask)
+        self.assertEqual((again, [url for url, _ in seen]), (got, [cr.MY_PACK + ".sha256"]))
+        ask.assert_called_once_with()
+
+    def test_my_pack_already_beside_the_app_is_used_and_an_older_download_goes(self):
+        self.serve(b"pack two")
+        old = self.cfg.cache / "my-pack" / "helix-boot-mine-0000.zip"
+        old.parent.mkdir(parents=True)
+        old.write_bytes(b"pack one")
+        cr.save_friends_sign_in("me", "pw", "mine")
+        beside = self.tmp / "helix-pack.zip"
+        beside.write_bytes(b"pack two")
+        self.assertEqual(self.quiet(cr.online_pack, self.cfg, str(beside), channel="mine")[0], beside.resolve())
+        beside.write_bytes(b"other")
+        got, _ = self.quiet(cr.online_pack, self.cfg, str(beside), channel="mine")
+        self.assertEqual(got.read_bytes(), b"pack two")
+        self.assertEqual(sorted(f.name for f in old.parent.iterdir()), sorted([got.name, "latest.sha256"]))
+
+    def test_my_pack_resumes_and_a_damaged_one_is_not_handed_over(self):
+        seen = self.serve(b"0123456789")
+        cr.save_friends_sign_in("me", "pw", "mine")
+        folder = self.cfg.cache / "my-pack"
+        folder.mkdir(parents=True)
+        name = f"helix-boot-mine-{hashlib.sha256(b'0123456789').hexdigest()[:16]}.zip"
+        (folder / (name + ".unchecked.part")).write_bytes(b"0123")
+        got, _ = self.quiet(cr.online_pack, self.cfg, None, channel="mine")
+        self.assertEqual((got.read_bytes(), seen[-1]), (b"0123456789", (cr.MY_PACK, "bytes=4-")))
+        got.unlink()
+        (folder / (name + ".unchecked.part")).write_bytes(b"XXXX")
+        with self.assertRaisesRegex(cr.RescueError, "checksum"):
+            self.quiet(cr.online_pack, self.cfg, None, channel="mine")
+        self.assertEqual([f.name for f in folder.iterdir()], ["latest.sha256"])
+
     def test_forget_sign_in_on_its_own(self):
         cr.save_friends_sign_in("amy", "pw")
         with unittest.mock.patch.dict(os.environ, {"HELIX_CACHE": str(self.tmp / "cache")}):
@@ -3990,6 +4053,7 @@ sys.stdout.write(out.decode())
         self.assertEqual(rc, 0)
         self.assertEqual(out.getvalue(), "")        # stdout is only ever a pack's path
         self.assertIn("Forgot", err.getvalue())
+        self.assertFalse(cr.friends_file("mine").exists())
         self.assertFalse(cr.friends_file().exists())
         self.updater.prepare_pack.assert_not_called()
         self.updater.prepare_public_pack.assert_not_called()

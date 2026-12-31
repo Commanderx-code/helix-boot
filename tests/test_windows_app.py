@@ -340,25 +340,19 @@ class TestFlows(unittest.TestCase):
         with mock.patch("tkinter.messagebox.askyesnocancel", side_effect=answers):
             return app.choose_online_pack(None, None)
 
-    def test_friends_choice_calls_friends_channel(self):
-        channel, base = self._choose([True, False])
+    def test_private_choice_calls_its_channel_and_asks_for_no_starting_zip(self):
+        channel, base = self._choose([False])
         with mock.patch.object(app, "config", lambda: "cfg"), \
                 mock.patch.object(app.cr, "online_pack", return_value=Path("p.zip")) as op:
             app.get_online_pack(base, channel, "ask")
-        op.assert_called_once_with("cfg", None, channel="friends", ask="ask")
+        op.assert_called_once_with("cfg", None, channel="mine", ask="ask")
 
     def test_public_choice_unchanged(self):
-        channel, base = self._choose([False, False])
+        channel, base = self._choose([True, False])
         with mock.patch.object(app, "config", lambda: "cfg"), \
                 mock.patch.object(app.cr, "online_pack", return_value=Path("p.zip")) as op:
             app.get_online_pack(base, channel, None)
         self.assertEqual(op.call_args.kwargs["channel"], "public")
-
-    def test_the_starting_zip_question_names_the_chosen_pack(self):
-        for friends, word in ((True, "friends"), (False, "public")):
-            with mock.patch("tkinter.messagebox.askyesnocancel", side_effect=[friends, False]) as ask:
-                app.choose_online_pack(None, None)
-            self.assertIn(f"download the full {word} pack", ask.call_args_list[1].args[1])
 
     def test_a_failing_sign_in_dialog_still_answers_the_worker(self):
         import queue
@@ -412,6 +406,13 @@ class TestFlows(unittest.TestCase):
         op.assert_called_once_with("cfg", None, channel="friends", ask=app.dialog_sign_in)
         self.assertIn("p.zip", out)
 
+    def test_cli_my_pack_flag(self):
+        with mock.patch.object(app.cr, "online_pack", return_value=Path("p.zip")) as op:
+            code, out = self._cli(["--my-pack"])
+        self.assertEqual(code, 0)
+        op.assert_called_once_with("cfg", None, channel="mine", ask=app.dialog_sign_in)
+        self.assertIn("p.zip", out)
+
     def test_command_line_sign_in_uses_the_dialogs_on_a_hidden_window(self):
         # The exe is built without a console (stdin is None), so the terminal prompt can't work.
         made = []
@@ -445,7 +446,7 @@ class TestFlows(unittest.TestCase):
                 mock.patch.object(app.cr, "online_pack") as op:
             code, _ = self._cli(["--forget-sign-in"])
         self.assertEqual(code, 0)
-        fg.assert_called_once_with()
+        self.assertEqual([c.args for c in fg.call_args_list], [("friends",), ("mine",)])
         op.assert_not_called()
 
     def test_cli_look_goes_to_the_engine(self):

@@ -27,6 +27,6 @@ These pages have the rest.
 |---|---|
 | [Roadmap](roadmap.md) | What is planned, and what has shipped in which version |
 | [Testing on real hardware](testing.md) | What has been tried on real hardware with Windows and Linux |
-| [Code signing and privacy](code-signing.md) | How releases are built and checked; what the app contacts and changes |
+| [Code signing policy](code-signing.md) | How releases are built and checked; what the app contacts and changes |
 | [Changelog](../CHANGELOG.md) | Every release in detail |
 | [Contributing](../CONTRIBUTING.md) and [security](../SECURITY.md) | How to help, and how to report a security problem privately |

@@ -480,8 +480,11 @@ def _is_github_api(url: str) -> bool:
             and (u.path == api.path or u.path.startswith(api.path.rstrip("/") + "/")))
 
 
-# The friends pack's sign-in goes here and nowhere else (the same prefix as scripts/pack-update.py's).
+# A pack's sign-in goes to these folders and nowhere else: the friends pack's (the same prefix as
+# scripts/pack-update.py's), and the one that holds my own pack, which has a sign-in of its own.
 PRIVATE_PREFIX = "https://helixtech.app/files/private/"
+MY_PREFIX = "https://helixtech.app/files/mine/"
+MY_PACK = MY_PREFIX + "helix-pack.zip"      # with its checksum beside it, as helix-pack.zip.sha256
 
 
 class SignInFailed(RescueError):
@@ -489,7 +492,7 @@ class SignInFailed(RescueError):
 
 
 def _check_sign_in_url(url: str, auth: str | None) -> None:
-    if auth is not None and not url.startswith(PRIVATE_PREFIX):
+    if auth is not None and not url.startswith((PRIVATE_PREFIX, MY_PREFIX)):
         raise RescueError("a sign-in is only sent to the private Files folder")
 
 
@@ -2818,7 +2821,7 @@ APP_EXE = "HelixBoot.exe"
 APP_UPDATE_FILE = "app-update.json"     # in the cache: the last look for a newer Helix Boot
 
 
-SIGN_IN_TRIES = 3     # sign-ins asked for before the friends pack gives up
+SIGN_IN_TRIES = 3     # sign-ins asked for before a private pack gives up
 
 
 def _pack_updater():
@@ -2833,18 +2836,18 @@ def _pack_updater():
     return updater
 
 
-def friends_file() -> Path:
-    """Where the friends pack's sign-in is kept."""
+def friends_file(pack: str = "friends") -> Path:
+    """Where the sign-in for the friends pack (or "mine", my own pack's) is kept."""
     if os.name == "nt":
-        return Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / "HelixBoot" / "friends.json"
+        return Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / "HelixBoot" / f"{pack}.json"
     xdg = os.environ.get("XDG_CONFIG_HOME", "")
-    return (Path(xdg) if os.path.isabs(xdg) else Path.home() / ".config") / "helix-boot" / "friends.json"
+    return (Path(xdg) if os.path.isabs(xdg) else Path.home() / ".config") / "helix-boot" / f"{pack}.json"
 
 
-def load_friends_sign_in() -> tuple[str, str] | None:
+def load_friends_sign_in(pack: str = "friends") -> tuple[str, str] | None:
     """The saved (user, password), or None: a missing, broken or unreadable file just means asking."""
     try:
-        saved = json.loads(friends_file().read_text(encoding="utf-8"))
+        saved = json.loads(friends_file(pack).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     user, password = (saved.get("user"), saved.get("password")) if isinstance(saved, dict) else (None, None)
@@ -2853,10 +2856,10 @@ def load_friends_sign_in() -> tuple[str, str] | None:
     return user, password
 
 
-def save_friends_sign_in(user: str, password: str) -> None:
+def save_friends_sign_in(user: str, password: str, pack: str = "friends") -> None:
     """Keep the sign-in for next time, readable only by you. The file is created 0600 (never
     written first and narrowed after) and then moved over the old one."""
-    path = friends_file()
+    path = friends_file(pack)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.unlink(missing_ok=True)
@@ -2871,71 +2874,111 @@ def save_friends_sign_in(user: str, password: str) -> None:
         raise
 
 
-def forget_friends_sign_in() -> None:
+def forget_friends_sign_in(pack: str = "friends") -> None:
     try:
-        friends_file().unlink(missing_ok=True)
+        friends_file(pack).unlink(missing_ok=True)
     except OSError as e:
-        raise RescueError(f"couldn't forget the friends pack sign-in: {e.strerror}") from None
+        raise RescueError(f"couldn't forget the {_pack_name(pack)} sign-in: {e.strerror}") from None
 
 
-def _friends_pack(cfg: Config, updater, base: Path | None, ask) -> Path:
-    """Sign in and prepare the friends pack. A refused sign-in is forgotten and asked for again;
-    a download it cut short keeps its .part file, so the next try resumes it."""
-    pair, fresh, asked = load_friends_sign_in(), False, 0
+def _pack_name(pack: str) -> str:
+    return "private pack" if pack == "mine" else f"{pack} pack"
+
+
+def _private_pack(cfg: Config, updater, base: Path | None, ask, pack: str) -> Path:
+    """Sign in and prepare the friends pack, or "mine". A refused sign-in is forgotten and asked
+    for again; a download it cut short keeps its .part file, so the next try resumes it."""
+    pair, fresh, asked = load_friends_sign_in(pack), False, 0
+    name = _pack_name(pack)
     while True:
         if not pair:
             if asked == SIGN_IN_TRIES:
-                raise SignInFailed(f"the friends pack sign-in was refused {SIGN_IN_TRIES} times; "
+                raise SignInFailed(f"the {name} sign-in was refused {SIGN_IN_TRIES} times; "
                                    "run this again to retry (the download resumes)")
             asked += 1
             pair, fresh = (ask() if ask else None), True
             if not pair:
-                raise RescueError("the friends pack needs a sign-in")
+                raise RescueError(f"the {name} needs a sign-in")
         try:
-            return _signed_in_pack(cfg, updater, base, pair, save=fresh)
+            return _signed_in_pack(cfg, updater, base, pair, fresh, pack)
         except (updater.SignInNeeded, SignInFailed):
-            forget_friends_sign_in()
-            warn("the friends pack sign-in was not accepted")
+            forget_friends_sign_in(pack)
+            warn(f"the {name} sign-in was not accepted")
             pair = None
 
 
-def _signed_in_pack(cfg: Config, updater, base: Path | None, pair: tuple[str, str], save: bool) -> Path:
-    """One try at the friends pack with this sign-in, saving it (when asked to) once a request
+def _signed_in_pack(cfg: Config, updater, base: Path | None, pair: tuple[str, str], save: bool, pack: str) -> Path:
+    """One try at a private pack with this sign-in, saving it (when asked to) once a request
     has gone through: before a long download starts, so an interrupted one doesn't ask again."""
     def keep() -> None:
         nonlocal save
         if save:
             save = False
             try:
-                save_friends_sign_in(*pair)
+                save_friends_sign_in(*pair, pack)
             except OSError as e:
-                warn(f"couldn't save the friends pack sign-in: {e.strerror}")
+                warn(f"couldn't save the {_pack_name(pack)} sign-in: {e.strerror}")
 
     def signed_in_download(url: str, dest: Path, auth: str | None = None) -> None:
         keep()          # the catalog came back, so the sign-in works
         download(url, dest, auth=auth)
 
+    if pack == "mine":
+        return _my_pack(cfg.cache / "my-pack", base, updater.basic_auth(*pair), keep)
     path = updater.prepare_pack(cfg.cache / "friends-packs", base, signed_in_download,
                                 channel="friends", auth=updater.basic_auth(*pair))
     keep()
     return path
 
 
+def _my_pack(folder: Path, base: Path | None, auth: str, signed_in=lambda: None) -> Path:
+    """My own pack, one file with its checksum beside it on the server. A pack already here (in
+    the cache, or `base`) that has that checksum is used as it is. A download is named after the
+    checksum, so what is resumed is always a piece of the same pack."""
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    listed = folder / "latest.sha256"
+    listed.with_name(listed.name + ".part").unlink(missing_ok=True)     # never resumed: it is one line
+    download(MY_PACK + ".sha256", listed, auth=auth)
+    signed_in()
+    m = re.match(r"([0-9a-f]{64})\s", listed.read_text(encoding="utf-8", errors="replace"))
+    if not m:
+        raise RescueError("the private pack's checksum on the server couldn't be read")
+    want = m[1]
+    ready = folder / f"helix-boot-mine-{want[:16]}.zip"
+    for have in (ready, base):
+        if have and have.is_file():
+            info(f"checking whether {have.name} is the current pack …")
+            if file_hash(have) == want:
+                return have
+    for old in folder.glob("helix-boot-mine-*"):        # an older pack, or the start of one
+        if not old.name.startswith(ready.name + "."):
+            old.unlink()
+    fetched = ready.with_name(ready.name + ".unchecked")
+    if not fetched.is_file():
+        info("downloading the private pack (tens of GB; stopped part-way, it carries on from there next time) …")
+        download(MY_PACK, fetched, auth=auth)
+    if file_hash(fetched) != want:
+        fetched.unlink()
+        raise RescueError("the private pack doesn't match its checksum, so it was deleted; run this again")
+    os.replace(fetched, ready)
+    return ready
+
+
 def online_pack(cfg: Config, base: str | None = None, channel: str = "public", ask=None) -> Path:
-    """The current public or friends HelixPack in the cache. ask() -> (user, password) or None:
-    how the friends pack gets a sign-in when there is no saved one, or it was refused."""
+    """The current public, friends or private ("mine") HelixPack in the cache. ask() -> (user,
+    password) or None: how the last two get a sign-in when there is no saved one, or it was refused."""
     updater = _pack_updater()
     start = Path(base).expanduser().resolve() if base else None
     try:
-        if channel == "friends":
-            return _friends_pack(cfg, updater, start, ask)
+        if channel in ("friends", "mine"):
+            return _private_pack(cfg, updater, start, ask, channel)
         return updater.prepare_public_pack(cfg.cache / "public-packs", start, download)
     except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as e:
         raise RescueError(f"couldn't prepare the {channel} HelixPack: {e}") from None
 
 
-def _terminal_sign_in() -> tuple[str, str] | None:
-    """Ask for the friends pack sign-in on the terminal, even when stdin is a pipe. No terminal
+def _terminal_sign_in(pack: str = "friends") -> tuple[str, str] | None:
+    """Ask for a private pack's sign-in on the terminal, even when stdin is a pipe. No terminal
     at all (cron, a pipe with no session): fail at once rather than wait for input."""
     tty = None
     if not _isatty(sys.stdin):
@@ -2944,13 +2987,13 @@ def _terminal_sign_in() -> tuple[str, str] | None:
                 raise OSError("no console")
             tty = open("/dev/tty", "r+b", buffering=0)
         except OSError:
-            raise RescueError("the friends pack needs a sign-in: run this in a terminal") from None
+            raise RescueError(f"the {_pack_name(pack)} needs a sign-in: run this in a terminal") from None
     try:
         if tty:
-            tty.write(b"The friends pack needs a sign-in.\nUser name: ")
+            tty.write(f"The {_pack_name(pack)} needs a sign-in.\nUser name: ".encode())
             user = tty.readline().decode("utf-8", "replace")
         else:
-            print("The friends pack needs a sign-in.", file=sys.stderr)
+            print(f"The {_pack_name(pack)} needs a sign-in.", file=sys.stderr)
             user = input("User name: ")
         user = user.strip()
         return (user, getpass.getpass("Password: ")) if user else None
@@ -2966,11 +3009,13 @@ def cmd_online_pack(cfg: Config, args) -> int:
     import contextlib
     with contextlib.redirect_stdout(sys.stderr):
         if args.forget_sign_in:
-            forget_friends_sign_in()
-            ok("Forgot the friends pack sign-in.")
-            if not args.friends:
+            for pack in ("friends", "mine"):
+                forget_friends_sign_in(pack)
+            ok("Forgot the saved pack sign-ins.")
+            if not (args.friends or args.mine):
                 return 0
-        path = online_pack(cfg, args.base, "friends" if args.friends else "public", ask=_terminal_sign_in)
+        channel = "friends" if args.friends else "mine" if args.mine else "public"
+        path = online_pack(cfg, args.base, channel, ask=lambda: _terminal_sign_in(channel))
     print(path)
     return 0
 
@@ -5254,12 +5299,15 @@ def main(argv: list[str] | None = None) -> int:
                    help=f"fail, and write nothing, if the released {APP_EXE} is older than this Helix Boot")
     p.set_defaults(fn=cmd_pack)
 
-    p = sub.add_parser("online-pack", help="download or incrementally update the public (or friends) HelixPack")
+    p = sub.add_parser("online-pack", help="download or update the public (or friends, or private) HelixPack")
     p.add_argument("--base", metavar="PACK", help="reuse files from this existing pack or Helix.zip wrapper")
-    p.add_argument("--friends", action="store_true",
-                   help="the friends pack instead: asks for a sign-in the first time and remembers it")
+    which = p.add_mutually_exclusive_group()
+    which.add_argument("--friends", action="store_true",
+                       help="the friends pack instead: asks for a sign-in the first time and remembers it")
+    which.add_argument("--mine", action="store_true",
+                       help="my own private pack instead: it has a sign-in of its own")
     p.add_argument("--forget-sign-in", action="store_true",
-                   help="forget the saved friends pack sign-in (on its own: just that)")
+                   help="forget the saved sign-ins of the friends and private packs (on its own: just that)")
     p.set_defaults(fn=cmd_online_pack)
 
     p = sub.add_parser("unpack", help="fill a mounted Ventoy stick from a pack")
