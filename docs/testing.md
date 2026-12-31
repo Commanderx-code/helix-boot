@@ -62,12 +62,14 @@ to it (`scripts/vm-stick.sh give <vm>`).
 | Windows app: Eject | Windows 11 VM, 0.7.5, real stick | Works: "F: is ejected: safe to unplug" |
 | Windows app: self-update | Windows 11 VM, 0.7.4 to 0.7.5 | Works: downloaded, verified, swapped, the old program kept aside |
 | Windows app: a tool blocked by antivirus | A friend's PC, 0.7.3 | Works: the tool is left out and named |
-| Windows app: Update stick | Windows 11 VM, 0.6.9 | Worked then; not repeated since |
+| Windows app: Install with the stick test, Check, Update with a Ventoy upgrade | Windows 11 25H2 VM, virtual stick, 0.8.2, command line | Works; my own file on the stick was kept |
+| Windows app: Repair stick | The same VM, a stick with a damaged exFAT bitmap | Works: chkdsk repaired it, and Check stick found nothing damaged |
 | `build-stick.cmd` made by `helix pack --split` | Windows 11 VM | Works: joined 3 pieces, checked, took the app out, started it |
 | `scripts/vm-stick.sh give` / `take` | This PC, real stick | `give` works. After Eject in Windows the stick is switched off, so `take` needs it replugged: it now says so and waits |
 | Linux window: Update stick | This PC, real stick, 0.7.3 | Works |
-| Linux window: Install, Eject, Repair, the launcher | | Not tried |
-| Windows app: Install with the stick test, Repair stick, Update on 0.7.5 | | Not tried |
+| Linux window's steps: Install with the stick test, Check, Update, Eject, Repair, `--add-launcher` | Debian 13 VM, virtual stick, 0.8.2 | Install failed (`/run` is noexec there) and Repair couldn't take a stick too damaged to mount. Both work from the next release |
+| `HelixBoot.sh`: Install from the menu | The same VM, 0.8.2 | Works |
+| Installing by clicking in the window, on a real stick; the desktop's password dialog | | Not tried |
 | "Start the new version now?" after an update in the window | | Not tried (the swap itself was, from the command line) |
 | Booting the stick on a real PC: L, F1, Lazarus's taskbar, Secure Boot | | Not tried (CI boots it in a virtual PC) |
 | A public, split pack opened on someone else's PC | | Not tried |
