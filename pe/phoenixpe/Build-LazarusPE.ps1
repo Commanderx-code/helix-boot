@@ -16,7 +16,7 @@
   do step 3 of pe\README.md ("Exclude the build from Defender") before the first run.
 
 .PARAMETER Windows
-  The Windows ISO to build from (Windows 11 22H2 or 23H2, see pe\README.md), or a
+  The Windows ISO to build from (Windows 11 26H2, 23H2 or 22H2, see pe\README.md), or a
   drive or folder that holds one unpacked. An ISO is mounted, and stays mounted.
 
 .PARAMETER PhoenixPE
@@ -318,10 +318,10 @@ if ($chosen.Index -gt 9 -or $baseImage.Index -gt 9) { throw "PhoenixPE reads an 
 if ($chosen.Arch -ne 'x64') { throw "$($chosen.Name) is $($chosen.Arch): Lazarus PE is built from 64-bit Windows." }
 if ($chosen.Name -match '\bS\b|S mode') { Write-Warning "$($chosen.Name): PhoenixPE doesn't support Windows S." }
 if ($chosen.Name -notmatch ' Pro$') { Write-Warning "$($chosen.Name): PhoenixPE is tested with Pro. Other editions of the same disc should make the same PE; if the build fails, try -Edition Pro." }
-if ($chosen.Build -ge 26100) {
-  Write-Warning "This is Windows build $($chosen.Build) (24H2 or later): the PE builds, but its Start menu doesn't open. Build from Windows 11 22H2 or 23H2 (pe\README.md, 'Which Windows to build from')."
-} elseif ($chosen.Build -notin 19041, 22621, 22631) {
-  Write-Warning "Windows build $($chosen.Build) isn't one PhoenixPE recommends (Windows 10 2004, Windows 11 22H2 or 23H2)."
+if ($chosen.Build -ge 26100 -and $chosen.Build -ne 26300) {
+  Write-Warning "This is Windows build $($chosen.Build) (24H2 or 25H2): the PE builds, but its Start menu doesn't open. Build from Windows 11 26H2, 23H2 or 22H2 (pe\README.md, 'Which Windows to build from')."
+} elseif ($chosen.Build -notin 19041, 22621, 22631, 26300) {
+  Write-Warning "Windows build $($chosen.Build) isn't one PhoenixPE recommends (Windows 10 2004, Windows 11 22H2, 23H2 or 26H2)."
 }
 
 # What PhoenixPE's own "Rescan Source" works out and saves, worked out here.
