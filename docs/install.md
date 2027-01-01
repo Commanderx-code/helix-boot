@@ -73,6 +73,18 @@ The [code signing policy](code-signing.md) says how signed releases are
 made, and has the privacy policy: what the app contacts, and what it changes
 on your PC.
 
+<a id="secure-boot"></a>**Secure Boot.** With *Secure Boot support* ticked (it is by default), the stick
+starts with Secure Boot on. The first time on each PC, a blue screen says
+*Verification failed: Security Violation*. That is expected, and is done once:
+
+1. Press Enter on **OK**, then any key within 10 seconds.
+2. Choose **Enroll key from disk**, then **VTOYEFI**, then
+   **ENROLL_THIS_KEY_IN_MOKMANAGER.cer**.
+3. Choose **Continue**, then **Yes**, then **Reboot**. The Helix menu opens.
+
+Some tools still need Secure Boot turned off in the PC's firmware settings:
+[which ones](tools.md#secure-boot).
+
 **From a stick.** Every Helix Boot stick carries both apps in its `HelixBoot`
 folder, so a stick can be updated, or its look changed, from any PC: run
 `HelixBoot.exe` on Windows, or `bash HelixBoot.sh` on Linux.

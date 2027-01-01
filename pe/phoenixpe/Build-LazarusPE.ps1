@@ -429,8 +429,9 @@ if ($mounted) { Write-Host "  (the Windows ISO is still mounted: right-click its
 Write-Host @"
 
 Lazarus PE is built. Next:
-  - Built from Windows 11 22H2 or 23H2? Give it a newer boot manager, or it hangs on
-    newer PCs: on Linux, pe/fix-bootmgr.sh <a current Windows 11 .iso>  (pe\README.md)
+  - Give it Windows' own boot files, or it won't start with Secure Boot on (and, built
+    from 22H2 or 23H2, hangs on newer PCs): on Linux, pe/fix-bootmgr.sh <a current
+    Windows 11 .iso>  (pe\README.md)
   - On the stick it goes in ISO\6-Live-Operating-Systems\LazarusPE.iso.
     From a clone on Linux: pe/out/LazarusPE.iso, then ./helix fetch lazarus-pe and ./refresh.sh
 "@

@@ -73,6 +73,11 @@ to it (`scripts/vm-stick.sh give <vm>`).
 | Memtest86+ (64-bit) from the menu | Virtual PC, BIOS and UEFI | Ended in "No bootable device" on BIOS; works on both from the next release |
 | Legacy PCs on a real old PC | | Not tried |
 | Installing by clicking in the window, on a real stick; the desktop's password dialog | | Not tried |
-| "Start the new version now?" after an update in the window | | Not tried (the swap itself was, from the command line) |
-| Booting the stick on a real PC: L, F1, Lazarus's taskbar, Secure Boot | | Not tried (CI boots it in a virtual PC) |
+| Windows app: the update offered at start, then "Start the new version now?" | Lazarus PE in a VM, 0.9.0 to 0.9.1 | Works: downloaded, swapped, and the new window opened |
+| Linux window: the same | Garuda, a clean home folder, 0.9.0 to 0.9.1 | The update check failed outside Debian and Ubuntu (certificates); it works from the next release. With the certificates pointed out to 0.9.0, the update and the restart work |
+| Secure Boot: the first-boot key step, then the menu | Virtual PCs with Microsoft's 2011 keys, 2023 keys, and both; Ventoy 1.1.19 | Ventoy's loader is accepted on all three. The key step works, and is needed once |
+| Secure Boot: each tool | Virtual PC with both keys | [Which ones start](tools.md#secure-boot) |
+| Lazarus PE with Secure Boot on | The same | Stopped with `0xc000000f`. Works after `pe/fix-bootmgr.sh`, and still starts with Secure Boot off and on BIOS |
+| Lazarus PE and its Wi-Fi | Real PC | Works |
+| Booting the stick on a real PC: L, F1, Secure Boot | | Not tried (CI boots it in a virtual PC) |
 | A public, split pack opened on someone else's PC | | Not tried |
