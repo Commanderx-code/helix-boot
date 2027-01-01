@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import tarfile
 import tempfile
@@ -4034,7 +4035,7 @@ sys.stdout.write(out.decode())
         self.assertNotIn("s3cret", r.stdout)
 
     # ── "mine": one whole file with its checksum beside it, behind a sign-in of its own ──
-    def serve(self, data, listed=None, auth="Basic " + b64encode(b"me:pw").decode()):
+    def serve(self, data, listed=None, auth="Basic " + b64encode(b"me:pw").decode(), ranges=True):
         """A server for MY_PACK that answers ranges, and 401 without the sign-in. Returns the requests it had."""
         seen, listed = [], listed or hashlib.sha256(data).hexdigest()
 
@@ -4043,9 +4044,16 @@ sys.stdout.write(out.decode())
             if req.unredirected_hdrs.get("Authorization") != auth:
                 self.refused()
             body = f"{listed}  helix-pack.zip\n".encode() if req.full_url.endswith(".sha256") else data
-            start = int((req.get_header("Range") or "bytes=0-")[6:-1])
-            r = io.BytesIO(body[start:])
-            r.status, r.headers, r.url = 206 if start else 200, {"Content-Length": str(len(body) - start)}, req.full_url
+            first, _, last = (req.get_header("Range") or "bytes=0-")[6:].partition("-")
+            if not ranges:
+                first, last = "0", ""
+            start, end = (int(first), int(last) + 1 if last else len(body)) if first else \
+                (max(0, len(body) - int(last)), len(body))
+            r = io.BytesIO(body[start:end])
+            r.status, r.url = 206 if ranges and req.get_header("Range") else 200, req.full_url
+            r.headers = {"Content-Length": str(end - start)}
+            if r.status == 206:
+                r.headers["Content-Range"] = f"bytes {start}-{end - 1}/{len(body)}"
             return r
         p = unittest.mock.patch("urllib.request.urlopen", urlopen)
         p.start()
@@ -4094,6 +4102,82 @@ sys.stdout.write(out.decode())
         with self.assertRaisesRegex(cr.RescueError, "checksum"):
             self.quiet(cr.online_pack, self.cfg, None, channel="mine")
         self.assertEqual([f.name for f in folder.iterdir()], ["latest.sha256"])
+
+    def two_packs(self):
+        """An older pack and a newer one, written as `helix pack` writes them: one big file the same
+        (with another date), one changed, one gone and one new. (older, newer, as files)"""
+        src, packs = self.tmp / "src", []
+        src.mkdir()
+        big, packed = os.urandom(3 << 20), b"text " * 50_000
+        for name, files in (("older", {"ISO/big.iso": big, "a.txt": packed, "b.txt": b"one", "gone.txt": b"x"}),
+                            ("newer", {"a.txt": packed, "new.bin": os.urandom(2 << 20), "ISO/big.iso": big, "b.txt": b"two"})):
+            packs.append(self.tmp / f"{name}.zip")
+            with zipfile.ZipFile(packs[-1], "w") as zf:
+                for n, (rel, data) in enumerate(files.items()):
+                    f = src / "file"
+                    f.write_bytes(data)
+                    os.utime(f, (1_700_000_000 + 1000 * n * len(packs),) * 2)
+                    cr._zip_file(zf, f, rel, zipfile.ZIP_STORED if rel.endswith((".iso", ".bin")) else zipfile.ZIP_DEFLATED)
+        return packs
+
+    def fetched(self, seen):
+        """Bytes asked for with a start and an end, and whether the whole file was asked for."""
+        asked = [r for url, r in seen if url == cr.MY_PACK]
+        parts = [tuple(map(int, m.groups())) for r in asked if (m := re.fullmatch(r"bytes=(\d+)-(\d+)", r or ""))]
+        return sum(b - a + 1 for a, b in parts), any(r is None or re.fullmatch(r"bytes=\d+-", r) for r in asked)
+
+    def test_my_pack_downloads_only_what_changed(self):
+        older, newer = self.two_packs()
+        seen = self.serve(newer.read_bytes())
+        cr.save_friends_sign_in("me", "pw", "mine")
+        got, _ = self.quiet(cr.online_pack, self.cfg, str(older), channel="mine")
+        self.assertEqual(got.read_bytes(), newer.read_bytes())
+        parts, whole = self.fetched(seen)
+        self.assertFalse(whole)
+        self.assertLess(parts, (2 << 20) + 5000)            # the new file and the changed one, not the big one
+        self.assertTrue(older.is_file())                    # a pack I chose is never deleted
+        # the same from a pack downloaded earlier, which then makes way; and carrying on part-way
+        folder = got.parent
+        for have in (0, 100, 2_500_000, newer.stat().st_size):
+            got.unlink()
+            shutil.copy(older, folder / "helix-boot-mine-0000.zip")
+            (folder / (got.name + ".unchecked.part")).write_bytes(newer.read_bytes()[:have])
+            seen.clear()
+            again, _ = self.quiet(cr.online_pack, self.cfg, None, channel="mine")
+            self.assertEqual((again, again.read_bytes()), (got, newer.read_bytes()))
+            self.assertFalse(self.fetched(seen)[1])
+            self.assertEqual(sorted(f.name for f in folder.iterdir()), sorted([got.name, "latest.sha256"]))
+
+    def test_local_headers_match_what_a_pack_holds(self):
+        for size in (5, 5 << 30):                           # 5 GiB: sizes only the 64-bit fields can hold
+            zi = zipfile.ZipInfo("ISO/é.iso", (2026, 12, 31, 10, 20, 30))
+            zi.CRC, zi.file_size, zi.compress_size = 1, size, size
+            written = zi.FileHeader(zip64=True)
+            if size > zipfile.ZIP64_LIMIT:                  # as the zip's list of files gives it back
+                zi.extra = struct.pack("<HHQQ", 1, 16, size, size)
+            self.assertEqual(cr._local_headers(zi)[0], written)
+        zi = zipfile.ZipInfo("Tools.txt", (2026, 12, 31, 10, 20, 30))
+        zi.CRC, zi.file_size, zi.compress_size = 1, 5, 5
+        written = zi.FileHeader(zip64=False)
+        zi.extract_version = zipfile.ZIP64_VERSION          # what the list says of a file more than 4 GiB in
+        self.assertEqual(cr._local_headers(zi)[1], written)
+
+    def test_my_pack_falls_back_to_the_whole_file(self):
+        older, newer = self.two_packs()
+        cr.save_friends_sign_in("me", "pw", "mine")
+        data = bytearray(older.read_bytes())
+        data[100_000] ^= 1                                  # damaged here, though its list of files says otherwise
+        damaged = self.tmp / "damaged.zip"
+        damaged.write_bytes(data)
+        full = unittest.mock.Mock(free=1 << 20)             # no room for the old and the new one together
+        for base, ranges, disk in ((damaged, True, None), (older, False, None), (older, True, full)):
+            with self.subTest(base=base.name, ranges=ranges, disk=bool(disk)):
+                seen = self.serve(newer.read_bytes(), ranges=ranges)
+                with unittest.mock.patch.object(cr.shutil, "disk_usage", return_value=disk or unittest.mock.Mock(free=1 << 40)):
+                    got, _ = self.quiet(cr.online_pack, self.cfg, str(base), channel="mine")
+                self.assertEqual(got.read_bytes(), newer.read_bytes())
+                self.assertTrue(self.fetched(seen)[1])
+                got.unlink()
 
     def test_forget_sign_in_on_its_own(self):
         cr.save_friends_sign_in("amy", "pw")
