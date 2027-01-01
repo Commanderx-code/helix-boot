@@ -6,6 +6,11 @@ tagged releases also publish the Windows app.
 
 ## [Unreleased]
 
+### Changed
+- **My private pack** updates from an older one: only the files that changed are
+  downloaded, and the rest is copied from the pack already here. Going from 0.8.2
+  to 0.9.1 takes 3.7 GB instead of 36. Nothing extra is needed on the server.
+
 ### Fixed
 - **The Linux window on distributions other than Debian and Ubuntu**, such as
   Arch and Garuda: the check for a newer Helix Boot and *Get latest pack* failed
