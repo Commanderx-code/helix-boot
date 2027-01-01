@@ -147,7 +147,7 @@ python3 theme/preview-theme.py --size 1024x768 --out /tmp/helix-4x3.png
 ```
 
 These previews approximate GRUB layout; they do not execute Ventoy. The
-screenshots in the README (`docs/boot-menu*.jpg`) are real Ventoy 1.1.17
+screenshots in the README (`docs/boot-menu*.jpg`) are real Ventoy 1.1.19
 renders, taken by booting a stick's `ventoy/` folder in a UEFI virtual machine. After
 refreshing, boot the stick and check all category rows, entering a category,
 long names, scrolling, F1/F2/F3, Enter/Esc, timeout (if configured), and any
