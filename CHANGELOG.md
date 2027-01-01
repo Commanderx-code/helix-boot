@@ -6,6 +6,13 @@ tagged releases also publish the Windows app.
 
 ## [Unreleased]
 
+### Added
+- The boot menu's tip says *Needs Secure Boot off* on tools that don't start
+  with it on: SystemRescue, ShredOS, Super GRUB2 Disk, Boot-Repair-Disk and
+  antiX. `secure_boot = false` in `local.toml` does the same for other tools.
+- The docs list which `byo/` images start with Secure Boot on, and how to fix a
+  Windows image that doesn't start.
+
 ## [0.9.2] - 2026-12-31
 
 ### Added

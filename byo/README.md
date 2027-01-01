@@ -49,6 +49,21 @@ Remove the file and the next `./refresh.sh` takes it off the stick. Most
 vendors build their rescue ISO from the installed program (look for "Create
 bootable media" or "Rescue media"). Pick the WinPE/UEFI option where offered.
 
+## A Windows image that doesn't start
+
+Some rescue images are built with boot files that are old or incomplete. They
+stop with `0xc000000f` when Secure Boot is on, or stay at *Press any key to boot
+from CD or DVD* on a UEFI PC. Giving the image the boot files of a current
+Windows 11 ISO fixed every one tried. It changes the image in place, so keep a
+copy, then put the result on the stick:
+
+```bash
+cp byo/lockpick.iso ~/lockpick-original.iso
+pe/fix-bootmgr.sh ~/Downloads/<a Windows 11 ISO>.iso byo/lockpick.iso
+./helix fetch lockpick          # its name in tools.toml or local.toml
+./refresh.sh --skip-fetch
+```
+
 ## Your own tools
 
 Anything not in the list gets a slot of its own in `local.toml`. A bootable
@@ -64,6 +79,7 @@ source = "local"                 #   live, partitioning, password, windows, imag
 byo = true
 path = "byo/acronis.iso"
 description = "Shown under the menu when it's highlighted."
+secure_boot = false              # only if it needs Secure Boot off: its tip then says so
 ```
 
 A portable Windows program, listed by the Lazarus launcher and the **Helix Apps** menu. The

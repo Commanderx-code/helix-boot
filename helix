@@ -395,6 +395,8 @@ class Config:
                 raise RescueError(f"{where}: recolor.{img} must be a hex colour like 2AA9BE")
         if t.get("ventoy_mode") and t.get("ventoy_mode") not in VENTOY_MODES:
             raise RescueError(f"{where}: ventoy_mode must be one of {sorted(VENTOY_MODES)}")
+        if not isinstance(t.get("secure_boot", True), bool):
+            raise RescueError(f"{where}: secure_boot must be true or false")
         if "extract_as" in t and not (t.get("extract") and isinstance(t["extract_as"], str)
                                       and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", t["extract_as"])):
             raise RescueError(f"{where}: extract_as is a plain file name for what 'extract' takes out of the .zip")
@@ -1618,8 +1620,11 @@ def build_ventoy_json(cfg: Config, placed: list[dict], icons: set[str] = frozens
         img = f"/{cfg.iso_root}/{cfg.categories[p['category']]['dir']}/{p['file']}"
         only = {frozenset({"bios"}): "  [BIOS]", frozenset({"uefi"}): "  [UEFI]"}.get(frozenset(p.get("modes") or ()), "")
         alias.append({"image": img, "alias": f"{p['title']}{only}"})  # versions: `helix list` / `check`
-        if p.get("description"):
-            tips.append({"image": img, "tip": p["description"]})
+        tip = [p["description"]] if p.get("description") else []
+        if p.get("secure_boot") is False and "BIOS" not in only:    # a BIOS-only tool has nothing to turn off
+            tip.append("Needs Secure Boot off.")
+        if tip:
+            tips.append({"image": img, "tip": " ".join(tip)})
         # Ventoy matches "key" as a substring that must be shorter than the file name, so
         # use the name without its extension; longest first, so one never shadows another.
         stem = p["file"].rsplit(".", 1)[0]
@@ -1794,7 +1799,8 @@ def _plan(cfg: Config, lock: dict) -> tuple[list[dict], list[tuple], list[str]]:
         rel = f"{cfg.iso_root}/{cfg.categories[t['category']]['dir']}/{name}"
         placed.append({"rel": rel, "src": src, "file": name, "title": t["title"], "name": t["name"],
                        "version": entry["version"], "category": t["category"],
-                       "description": t.get("description"), "sha256": entry.get("sha256"),
+                       "description": t.get("description"), "secure_boot": t.get("secure_boot"),
+                       "sha256": entry.get("sha256"),
                        "local": t["source"] == "local", "modes": _boot_modes(src)})
     apps = []
     for t in cfg.enabled(kinds={"app"}):

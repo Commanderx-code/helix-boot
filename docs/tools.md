@@ -99,10 +99,18 @@ Microsoft's keys and its current revocation list:
 | With Secure Boot on | Tools |
 |---|---|
 | Start | Clonezilla, Rescuezilla, Memtest86+, GParted Live, Dr.Web LiveDisk, Hiren's BootCD PE, Lazarus PE [with its policy files](../pe/README.md#secure-boot) |
-| Don't start: turn Secure Boot off | SystemRescue, ShredOS, Super GRUB2 Disk, Boot-Repair-Disk |
+| Don't start: turn Secure Boot off | SystemRescue, ShredOS, Super GRUB2 Disk, Boot-Repair-Disk, antiX |
 
-Anything not listed hasn't been tried. The *Legacy PCs* tools are for PCs older
-than Secure Boot.
+The menu's tip says *Needs Secure Boot off* on those that don't
+(`secure_boot = false` in `tools.toml`). The other *Legacy PCs* tools are for
+PCs older than Secure Boot, and don't start on a 64-bit UEFI PC at all.
+
+Images from `byo/` were tried the same way. Another copy or version can differ:
+
+| With Secure Boot on | Tools |
+|---|---|
+| Start | EaseUS Data Recovery and Todo Backup, Macrium Reflect, EasyUEFI, MemTest86, Parted Magic, Active@ Data Studio, AOMEI Partition Assistant, Paragon Hard Disk Manager, Passware Kit, PCUnlocker, Windows Login Unlocker, UALinux Rescue Pack, Windows recovery images (WinRE) |
+| Start after the [boot files step](../byo/README.md#a-windows-image-that-doesnt-start) | Jayro's Lockpick, and three other WinPE rescue images |
 
 ### PortableApps.com
 
