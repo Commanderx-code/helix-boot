@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -765,6 +766,34 @@ class TestSelfUpdate(unittest.TestCase):
             app.replace_program(new, me, hashlib.sha256(b"MZ new").hexdigest())
         self.assertEqual(me.read_bytes(), b"MZ old")
         self.assertEqual(sorted(p.name for p in self.tmp.iterdir() if p.is_file()), ["HelixBoot.exe", "download.exe"])
+
+
+class TestCertificates(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec("certifi"), "the released programs carry certifi; not installed here")
+    def test_every_download_trusts_the_carried_certificates(self):
+        """On a PC where Python finds no roots of its own (the Linux program on a distribution other
+        than the one it was built on), openers made with build_opener() work too, not only urlopen()."""
+        script = textwrap.dedent("""
+            import importlib.util, ssl, sys, urllib.request
+            assert not ssl.create_default_context().cert_store_stats()["x509_ca"], "roots found anyway"
+            spec = importlib.util.spec_from_file_location("helix_boot", sys.argv[1])
+            app = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(app)
+            opener = urllib.request.build_opener(urllib.request.HTTPRedirectHandler())
+            https = next(h for h in opener.handlers if isinstance(h, urllib.request.HTTPSHandler))
+            context = https._context or ssl._create_default_https_context()
+            print(context.cert_store_stats()["x509_ca"], context.verify_mode.name, context.check_hostname)
+        """)
+        with tempfile.TemporaryDirectory() as empty:
+            env = {**os.environ, "SSL_CERT_FILE": str(Path(empty) / "none.pem"), "SSL_CERT_DIR": empty}
+            r = subprocess.run([sys.executable, "-c", script, str(ROOT / "windows" / "helix_boot.py")],
+                               env=env, capture_output=True, text=True)
+        if "roots found anyway" in r.stderr:
+            self.skipTest("this system has roots that can't be hidden (Windows' own store)")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        roots, mode, hostname = r.stdout.split()
+        self.assertGreater(int(roots), 50)
+        self.assertEqual((mode, hostname), ("CERT_REQUIRED", "True"))
 
 
 class TestEjectAndChoices(unittest.TestCase):

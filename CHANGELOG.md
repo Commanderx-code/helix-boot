@@ -6,15 +6,26 @@ tagged releases also publish the Windows app.
 
 ## [Unreleased]
 
+### Added
+- The docs cover Secure Boot: the one-time key step on each PC, and which tools
+  start with it on.
+
+### Changed
+- **My private pack** updates from an older one: only the files that changed are
+  downloaded, and the rest is copied from the pack already here. Going from 0.8.2
+  to 0.9.1 takes 3.7 GB instead of 36. Nothing extra is needed on the server.
+
 ### Fixed
+- **The Linux window on distributions other than Debian and Ubuntu**, such as
+  Arch and Garuda: the check for a newer Helix Boot and *Get latest pack* failed
+  with "couldn't ask GitHub" or `CERTIFICATE_VERIFY_FAILED`. They now use the
+  certificates the program carries, as the other downloads already did. A program
+  with this fault can't update itself: download the new one once from the
+  releases page.
 - **Lazarus PE and Secure Boot.** A PE built from Windows 11 26H2 stopped with
   `0xc000000f` on a PC with Secure Boot on, because PhoenixPE leaves Microsoft's
   code integrity policies off the ISO. `pe/fix-bootmgr.sh` already copied them
   for older builds; the guide now has it run after every build.
-
-### Added
-- The docs cover Secure Boot: the one-time key step on each PC, and which tools
-  start with it on.
 
 ## [0.9.1] - 2026-12-31
 

@@ -193,9 +193,11 @@ which asks for the sign-in in a dialog, not in the terminal.
 only I have. **Get latest pack** asks **Get the public pack?**; answering no gets
 this one. In the Linux terminal menu it is item 8. From the command line:
 `--my-pack` on `./install.sh`, `./refresh.sh` or `HelixBoot.exe`, or
-`./HelixBoot.sh my-pack`. It is always the whole file, checked against the
-checksum on the server. An interrupted download resumes, and a pack already
-here that is the current one isn't downloaded again.
+`./HelixBoot.sh my-pack`. With an older one here, chosen beside it or downloaded
+before, only the files that changed are downloaded and the rest is copied from
+it; that needs room for both. The result is always checked against the checksum
+on the server. An interrupted download resumes, and a pack already here that is
+the current one isn't downloaded again.
 
 Each sign-in is remembered and asked again if rejected. `HelixBoot.exe
 --forget-sign-in` clears both; on Linux, `--forget-sign-in` on `./install.sh`,

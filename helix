@@ -2934,6 +2934,194 @@ def _signed_in_pack(cfg: Config, updater, base: Path | None, pair: tuple[str, st
     return path
 
 
+class _NoRanges(Exception):
+    """The server didn't answer with the part of the file it was asked for."""
+
+
+class _OnServer:
+    """A file on the private server, read a range at a time: enough of a file for zipfile to list
+    the pack there without downloading it."""
+
+    def __init__(self, url: str, auth: str):
+        self.url, self.auth, self.at = url, auth, 0
+        with self._open("bytes=-1048576") as r:             # the end, where a zip's list of files is
+            m = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", r.headers.get("Content-Range") or "")
+            if r.status != 206 or not m:
+                raise _NoRanges
+            self.tail_at, self.size, self.tail = int(m[1]), int(m[3]), r.read()
+
+    def _open(self, wanted: str):
+        for delay in (*RETRY_DELAYS, None):
+            try:
+                return urllib.request.urlopen(_request(self.url, {"Range": wanted}, auth=self.auth), timeout=60)
+            except urllib.error.HTTPError as e:
+                e.close()
+                if e.code == 401:
+                    raise SignInFailed(f"the sign-in was not accepted (HTTP 401 from {self.url})") from None
+                err = f"HTTP {e.code} from {self.url}"
+                if e.code < 500:
+                    raise RescueError(f"download failed: {err}") from None
+            except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+                err = str(getattr(e, "reason", e))
+            if delay is None:
+                raise Unreachable(f"download failed: {err}")
+            warn(f"{err} — retrying in {delay}s")
+            time.sleep(delay)
+
+    def part(self, start: int, end: int):
+        """The bytes from start up to end, in chunks; picked up again where it stalls."""
+        stalls = 0
+        while start < end:
+            err = "the connection closed early"
+            with self._open(f"bytes={start}-{end - 1}") as r:
+                if r.status != 206:
+                    raise _NoRanges
+                while start < end:
+                    try:
+                        chunk = r.read(min(1 << 20, end - start))
+                    except (TimeoutError, ConnectionError, http.client.HTTPException) as e:
+                        err = str(e) or e.__class__.__name__
+                        break
+                    if not chunk:
+                        break
+                    start += len(chunk)
+                    yield chunk
+            if start < end:
+                if stalls == len(RETRY_DELAYS):
+                    raise RescueError(f"download stalled {stalls + 1} times ({err}); run this again to resume")
+                warn(f"download stalled ({err}) — resuming in {RETRY_DELAYS[stalls]}s")
+                time.sleep(RETRY_DELAYS[stalls])
+                stalls += 1
+
+    def seekable(self) -> bool:
+        return True
+
+    def tell(self) -> int:
+        return self.at
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        self.at = max(0, offset + (0, self.at, self.size)[whence])
+        return self.at
+
+    def read(self, n: int = -1) -> bytes:
+        end = self.size if n is None or n < 0 else min(self.at + n, self.size)
+        start, self.at = self.at, max(self.at, end)
+        if start >= self.tail_at:
+            return self.tail[start - self.tail_at:end - self.tail_at]
+        return b"".join(self.part(start, end))
+
+
+def _local_headers(i: zipfile.ZipInfo) -> list[bytes]:
+    """What may stand in front of a file's data in a pack, worked out from the zip's list of files
+    (with the 64-bit sizes `helix pack` writes, and without)."""
+    z, extra, kept = copy.copy(i), i.extra, b""
+    while len(extra) >= 4:                                  # the list may carry its own 64-bit sizes: not those
+        size = 4 + int.from_bytes(extra[2:4], "little")
+        kept += b"" if extra[:2] == b"\x01\x00" else extra[:size]
+        extra = extra[size:]
+    z.extra = kept
+    z.extract_version = zipfile.DEFAULT_VERSION             # not the list's: that is 45 past 4 GiB
+    small = max(i.file_size, i.compress_size) < zipfile.ZIP64_LIMIT         # only those fit without them
+    plain = [z.FileHeader(zip64=False)] if small else []    # first: with 64-bit sizes z becomes 45 as well
+    return [z.FileHeader(zip64=True), *plain]
+
+
+def _pack_pieces(new: zipfile.ZipFile, size: int, old: zipfile.ZipFile) -> list[tuple[int, int | bytes | None]]:
+    """The new pack from its first byte to its last, as (length, where it comes from): an offset in
+    the old pack, bytes worked out here, or None for what has to be downloaded."""
+    pieces: list[tuple[int, int | bytes | None]] = []
+
+    def add(n: int, source: int | bytes | None) -> None:
+        if source is None and pieces and pieces[-1][1] is None:
+            pieces[-1] = (pieces[-1][0] + n, None)
+        elif n:
+            pieces.append((n, source))
+
+    def same(a: zipfile.ZipInfo, b: zipfile.ZipInfo) -> bool:
+        return all(getattr(a, k) == getattr(b, k) for k in ("CRC", "file_size", "compress_size", "compress_type"))
+
+    had = {i.filename: i for i in old.infolist()}
+    files = sorted(new.infolist(), key=lambda i: i.header_offset)
+    at = 0
+    for i, end in zip(files, [f.header_offset for f in files[1:]] + [new.start_dir]):
+        add(i.header_offset - at, None)
+        at = end
+        head, was = end - i.header_offset - i.compress_size, had.get(i.filename)
+        if was and same(i, was):
+            old.fp.seek(was.header_offset)
+            h = old.fp.read(30)
+            data = was.header_offset + 30 + int.from_bytes(h[26:28], "little") + int.from_bytes(h[28:30], "little")
+            add(head, next((x for x in _local_headers(i) if len(x) == head), None))
+            add(i.compress_size, data)
+        else:
+            add(end - i.header_offset, None)
+    add(size - at, None)
+    return pieces
+
+
+def _pack_from_older(older: Path, dest: Path, auth: str) -> bool:
+    """Make dest, the pack on the server, from an older one here and only the parts that changed.
+    False when that can't be done (not a zip, no room for both, a server without ranges): then the
+    whole file is downloaded. What was written stays in dest's .part file, as in download(), so
+    either way carries on from it. The caller checks the whole file afterwards."""
+    part = dest.with_name(dest.name + ".part")
+    try:
+        with zipfile.ZipFile(older) as old:
+            server = _OnServer(MY_PACK, auth)
+            done = part.stat().st_size if part.exists() else 0
+            if done > server.size or shutil.disk_usage(dest.parent).free < server.size - done + (64 << 20):
+                return False
+            with zipfile.ZipFile(server) as new:
+                pieces = _pack_pieces(new, server.size, old)
+            at = 0
+            for n, source in pieces:                        # is a header worked out here what the server has?
+                if isinstance(source, bytes):
+                    if b"".join(server.part(at, at + n)) != source:
+                        return False
+                    break
+                at += n
+            fetch = sum(n for n, source in pieces if source is None)
+            if fetch == server.size:
+                return False
+            info(f"updating from {older.name}: {_fmt_bytes(fetch)} to download, "
+                 f"the rest of the {_fmt_bytes(server.size)} is copied from it …")
+            bar, at = Progress(server.size), 0
+            bar.file("private pack", server.size)
+            bar.done = done
+            with open(part, "ab") as out:
+                for n, source in pieces:
+                    skip = min(max(done - at, 0), n)        # already in the .part file
+                    if isinstance(source, bytes):
+                        chunks = [source[skip:]]
+                    elif source is None:
+                        chunks = server.part(at + skip, at + n)
+                    else:
+                        old.fp.seek(source + skip)
+                        chunks = iter(lambda left=[n - skip]: _take(old.fp, left), b"")
+                    for chunk in chunks:
+                        out.write(chunk)
+                        bar.add(len(chunk))
+                    at += n
+                out.flush()
+                os.fsync(out.fileno())
+            bar.clear()
+    except (zipfile.BadZipFile, _NoRanges, EOFError):
+        return False
+    if part.stat().st_size != server.size:
+        return False
+    os.replace(part, dest)
+    return True
+
+
+def _take(f, left: list[int]) -> bytes:
+    """The next chunk of f, until left[0] bytes have been taken."""
+    chunk = f.read(min(1 << 20, left[0]))
+    if not chunk and left[0]:
+        raise EOFError
+    left[0] -= len(chunk)
+    return chunk
+
+
 def _my_pack(folder: Path, base: Path | None, auth: str, signed_in=lambda: None) -> Path:
     """My own pack, one file with its checksum beside it on the server. A pack already here (in
     the cache, or `base`) that has that checksum is used as it is. A download is named after the
@@ -2953,14 +3141,23 @@ def _my_pack(folder: Path, base: Path | None, auth: str, signed_in=lambda: None)
             info(f"checking whether {have.name} is the current pack …")
             if file_hash(have) == want:
                 return have
-    for old in folder.glob("helix-boot-mine-*"):        # an older pack, or the start of one
-        if not old.name.startswith(ready.name + "."):
+    older = [f for f in folder.glob("helix-boot-mine-*.zip") if f != ready]
+    for old in folder.glob("helix-boot-mine-*"):        # the start of an older pack
+        if old not in older and not old.name.startswith(ready.name + "."):
             old.unlink()
     fetched = ready.with_name(ready.name + ".unchecked")
+    start = next((f for f in (base, *older) if f and f.is_file() and zipfile.is_zipfile(f)), None)
+    made = not fetched.is_file() and start is not None and _pack_from_older(start, fetched, auth)
+    if made and file_hash(fetched) != want:
+        warn("the pack put together from the older one doesn't match its checksum: downloading the whole of it")
+        fetched.unlink()
+        made = False
+    for old in older:                                   # its room may be needed for the whole file
+        old.unlink()
     if not fetched.is_file():
         info("downloading the private pack (tens of GB; stopped part-way, it carries on from there next time) …")
         download(MY_PACK, fetched, auth=auth)
-    if file_hash(fetched) != want:
+    if not made and file_hash(fetched) != want:
         fetched.unlink()
         raise RescueError("the private pack doesn't match its checksum, so it was deleted; run this again")
     os.replace(fetched, ready)
