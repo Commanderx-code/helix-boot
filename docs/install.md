@@ -182,13 +182,6 @@ terminal menu, choose **Download or update a public HelixPack**, or use
 `./HelixBoot.sh install --online-pack` for a new stick and
 `./HelixBoot.sh refresh --online-pack --from Helix.zip` for an existing one.
 
-**The friends pack** is a private pack ([what it holds](packs.md#the-friends-pack)).
-It needs a user name and password for the private part of the Files site, and
-none is published there now. The command line still has it: on Linux,
-`./install.sh --friends-pack`, `./refresh.sh --friends-pack` or
-`./HelixBoot.sh friends-pack`; on Windows, `HelixBoot.exe --friends-pack`,
-which asks for the sign-in in a dialog, not in the terminal.
-
 **My private pack** is my own whole stick as one file, behind a sign-in that
 only I have. **Get latest pack** asks **Get the public pack?**; answering no gets
 this one. In the Linux terminal menu it is item 8. From the command line:
@@ -199,8 +192,8 @@ it; that needs room for both. The result is always checked against the checksum
 on the server. An interrupted download resumes, and a pack already here that is
 the current one isn't downloaded again.
 
-Each sign-in is remembered and asked again if rejected. `HelixBoot.exe
---forget-sign-in` clears both; on Linux, `--forget-sign-in` on `./install.sh`,
+The sign-in is remembered and asked again if rejected. `HelixBoot.exe
+--forget-sign-in` clears it; on Linux, `--forget-sign-in` on `./install.sh`,
 `./refresh.sh` or `./HelixBoot.sh online-pack` does. That option is command-line
 only, with no button.
 The Linux installer now checks for a USB stick before downloading a pack, so
