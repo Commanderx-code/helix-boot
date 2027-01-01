@@ -13,6 +13,10 @@ tagged releases also publish the Windows app.
 - The docs list which `byo/` images start with Secure Boot on, and how to fix a
   Windows image that doesn't start.
 
+### Changed
+- The install and pack guides no longer describe downloading the friends pack:
+  none is published any more.
+
 ## [0.9.2] - 2026-12-31
 
 ### Added
