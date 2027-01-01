@@ -119,8 +119,7 @@ script lists them for `-Edition Home`. PhoenixPE is tested with Pro, and doesn't
 support Windows S.
 
 Still yours to do: the Defender exclusion (step 3) before the first build, extra
-drivers (step 5), and for a 22H2 or 23H2 source the newer boot manager afterwards
-([Which Windows to build from](#which-windows-to-build-from)).
+drivers (step 5), and [the boot files](#secure-boot) afterwards.
 
 ## Build steps
 
@@ -196,8 +195,7 @@ The same by hand:
 ## Which Windows to build from
 
 Build from **Windows 11 26H2** (build 26300) with PhoenixPE 2026.10.25 or newer.
-PhoenixPE recommends 26300.9457, and its boot manager needs no replacing. The
-preset sets StartAllBack to its *Kinda 10* theme, because the Windows 11 theme
+PhoenixPE recommends 26300.9457. The preset sets StartAllBack to its *Kinda 10* theme, because the Windows 11 theme
 breaks the Start menu on 26H2.
 
 Avoid 24H2 and 25H2: the PE's Start menu doesn't open. **22H2 and 23H2** (build
@@ -216,6 +214,19 @@ Windows 11 ISO (the one on Microsoft's download page):
 ```fish
 pe/vm/build-vm.sh pull
 pe/fix-bootmgr.sh ~/Downloads/Win11_25H2_English_x64.iso
+./helix fetch lazarus-pe
+```
+
+## Secure Boot
+
+PhoenixPE leaves Microsoft's code integrity policies (`winsipolicy.p7b` and
+`CiPolicies`) off the ISO. Without them the PE stops with `0xc000000f` on a PC
+that has Secure Boot on. After each build, copy them in from a Windows 11 ISO.
+For a 26H2 build, use the one it was built from:
+
+```fish
+pe/vm/build-vm.sh pull
+pe/fix-bootmgr.sh ~/Downloads/<the Windows 11 ISO>.iso
 ./helix fetch lazarus-pe
 ```
 

@@ -90,6 +90,20 @@ enabled = true
 
 Every tool is described in [`tools.toml`](../tools.toml); adding one is a few lines.
 
+### Secure Boot
+
+The stick itself starts with Secure Boot on, after a
+[one-time step on each PC](install.md#secure-boot). Tried in a virtual PC with
+Microsoft's keys and its current revocation list:
+
+| With Secure Boot on | Tools |
+|---|---|
+| Start | Clonezilla, Rescuezilla, Memtest86+, GParted Live, Dr.Web LiveDisk, Hiren's BootCD PE, Lazarus PE [with its policy files](../pe/README.md#secure-boot) |
+| Don't start: turn Secure Boot off | SystemRescue, ShredOS, Super GRUB2 Disk, Boot-Repair-Disk |
+
+Anything not listed hasn't been tried. The *Legacy PCs* tools are for PCs older
+than Secure Boot.
+
 ### PortableApps.com
 
 The [PortableApps.com Platform](https://portableapps.com) sits at the root of

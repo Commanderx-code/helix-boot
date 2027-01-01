@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Helix Boot — give a PE ISO a newer Windows boot manager.
+# Helix Boot — give a PE ISO the boot files of a Windows 11 ISO.
 #
 #   pe/fix-bootmgr.sh <windows.iso>            fix pe/out/LazarusPE.iso in place
 #   pe/fix-bootmgr.sh <windows.iso> <pe.iso>   fix another PE ISO
 #
-# Why: Lazarus PE builds best from Windows 11 22H2/23H2, but those discs carry a
+# Why, for every build: PhoenixPE leaves Microsoft's code integrity policies
+# (winsipolicy.p7b, CiPolicies) off the ISO, and without them the PE stops with
+# 0xc000000f when Secure Boot is on. This copies them in with the boot files.
+#
+# Why, for a PE built from Windows 11 22H2/23H2: those discs carry a
 # 2022 UEFI boot manager that hangs on newer UEFI firmware, which enforces memory
 # protections the old loader trips over. A newer boot manager starts the older PE
 # just fine, so this copies the boot files (bootmgr, bootmgr.efi, EFI\ and boot\,
