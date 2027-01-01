@@ -2273,6 +2273,31 @@ path = "byo/Legacy.zip"
         with self.assertRaisesRegex(cr.RescueError, "ventoy_mode must be one of"):
             cr.Config(repo=self.repo)
 
+    def test_secure_boot_note_in_the_tip(self):
+        self.fetch()
+        (self.repo / "byo").mkdir()
+        (self.repo / "byo/old.iso").write_bytes(fake_iso([0]))      # BIOS only: nothing to turn off
+        (self.repo / "local.toml").write_text(
+            '[overrides.systemrescue]\nsecure_boot = false\n'
+            '[[tool]]\nname = "old"\ntitle = "Old DOS Tool"\nkind = "iso"\ncategory = "rescue"\n'
+            'source = "local"\nbyo = true\npath = "byo/old.iso"\nsecure_boot = false\n')
+        self.cfg = cr.Config(repo=self.repo)
+        self.assertEqual(self.sync()[0], 0)
+
+        def tips():
+            menu = json.loads((self.stick / "ventoy/ventoy.json").read_text())
+            return {t["image"].rsplit("/", 1)[1]: t["tip"] for t in menu["menu_tip"]["tips"] if "image" in t}
+        note = "Needs Secure Boot off."
+        self.assertEqual([t for t in tips().values() if t.endswith(note)], [tips()["systemrescue-12.02-amd64.iso"]])
+        self.assertNotIn("old.iso", tips())
+        (self.repo / "local.toml").write_text('[overrides.systemrescue]\nsecure_boot = true\n')
+        self.cfg = cr.Config(repo=self.repo)
+        self.assertEqual(self.sync()[0], 0)
+        self.assertFalse(any(note in t for t in tips().values()))
+        (self.repo / "local.toml").write_text('[overrides.systemrescue]\nsecure_boot = "no"\n')
+        with self.assertRaisesRegex(cr.RescueError, "secure_boot must be true or false"):
+            cr.Config(repo=self.repo)
+
     def test_extract_as_names_the_image(self):
         """Two tools whose .zip holds a memtest.iso: each needs its own name, or they share an icon."""
         (self.repo / "local.toml").write_text('[overrides.memtest86plus]\nextract_as = "memtest32.iso"\n')

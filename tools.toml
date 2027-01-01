@@ -59,6 +59,7 @@
 #                                  without a version bump
 #   user_agent  "browser" for sites that refuse anything but a browser (pages and hashes)
 #   ventoy_mode "wimboot" | "grub2" | "memdisk": always boot this image in that Ventoy mode
+#   secure_boot false on a tool that doesn't start with Secure Boot on: its tip in the menu says so
 #   description short tip shown at the bottom of the Ventoy menu
 
 [settings]
@@ -197,6 +198,7 @@ path = "/sysresccd-x86"
 asset = ['^systemrescue-[\d.]+-amd64\.iso$']
 version = 'systemrescue-([\d.]+)-amd64'
 checksum = [{ sibling = "{name}.sha512" }, { sibling = "{name}.sha256" }]
+secure_boot = false
 description = "Linux rescue system: Btrfs, LUKS and LVM repair, chroot, ddrescue, network tools."
 
 # ── Imaging ───────────────────────────────────────────────────────────────
@@ -267,6 +269,7 @@ repo = "PartialVolume/shredos.x86_64"
 asset = ['x86-64.*\.iso$']
 version = 'shredos-([\d.]+_\d+)_x86-64_v?([\d.]+)_'
 checksum = ["github-digest", { asset = '{name}\.sha(1|256)$' }]
+secure_boot = false
 description = "Overwrites hard drives with nwipe. Not for SSDs: use Parted Magic's Erase Disk. DESTROYS DATA."
 
 [[tool]]
@@ -297,6 +300,7 @@ path = "/Final"
 asset = ['^antiX-[\d.]+_386-full\.iso$']
 version = 'antiX-([\d.]+)_386'
 checksum = [{ sibling = "{name}.sha256" }, "sf-md5"]
+secure_boot = false
 description = "A light Linux desktop with a browser and disk tools, for old 32-bit PCs."
 
 # The USB image, from memory: through Ventoy, FreeDOS's live CD can't find its own disc.
@@ -378,6 +382,7 @@ path = "/"
 asset = ['^supergrub2-classic-[\d.]+s\d+-multiarch-CD\.iso$']
 version = 'supergrub2-classic-([\d.]+s\d+)-multiarch'
 checksum = [{ sibling = "{name}.sha256" }, "sf-md5"]
+secure_boot = false
 description = "Finds and boots installed Linux/Windows when their bootloader is broken."
 
 [[tool]]
@@ -390,6 +395,7 @@ project = "boot-repair-cd"
 path = "/"
 asset = ['^boot-repair-disk-64bit\.iso$']
 checksum = ["sf-md5"]
+secure_boot = false
 description = "Live desktop with one-click GRUB/boot repair."
 
 # ── Malware scan (bootable) ───────────────────────────────────────────────
