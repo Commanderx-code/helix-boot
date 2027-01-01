@@ -66,11 +66,19 @@ import zlib  # noqa: F401
 
 try:  # Windows only fetches a root certificate the first time something asks its own way, and
     # Python doesn't: a site whose root this PC hasn't met fails with CERTIFICATE_VERIFY_FAILED.
+    # The Linux program looks for the system's roots where the system it was built on keeps
+    # them, and on other distributions finds none.
     import ssl
     import certifi
-    _https = ssl.create_default_context()
-    _https.load_verify_locations(certifi.where())       # Mozilla's roots, on top of the system's
-    urllib.request.install_opener(urllib.request.build_opener(urllib.request.HTTPSHandler(context=_https)))
+
+    def _https_context() -> ssl.SSLContext:
+        context = ssl.create_default_context()
+        context.load_verify_locations(certifi.where())  # Mozilla's roots, on top of the system's
+        return context
+
+    # Where http.client gets its context, so this holds for every opener: install_opener() only
+    # covers urlopen(), and the update check and the pack downloads build openers of their own.
+    ssl._create_default_https_context = _https_context
 except ImportError:
     pass
 

@@ -6,6 +6,14 @@ tagged releases also publish the Windows app.
 
 ## [Unreleased]
 
+### Fixed
+- **The Linux window on distributions other than Debian and Ubuntu**, such as
+  Arch and Garuda: the check for a newer Helix Boot and *Get latest pack* failed
+  with "couldn't ask GitHub" or `CERTIFICATE_VERIFY_FAILED`. They now use the
+  certificates the program carries, as the other downloads already did. A program
+  with this fault can't update itself: download the new one once from the
+  releases page.
+
 ## [0.9.1] - 2026-12-31
 
 ### Added
