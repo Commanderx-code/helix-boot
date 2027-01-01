@@ -1,5 +1,9 @@
 # What CI's tests use, pinned and checksummed like the build tools: Pillow (the boot tests draw
-# with it; the same one as in windows/requirements.txt) and ruff (lint). Dependabot proposes updates.
+# with it; the same one as in windows/requirements.txt), certifi (the certificates the released
+# programs carry) and ruff (lint). Dependabot proposes updates.
+certifi==2026.11.20 \
+    --hash=sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f \
+    --hash=sha256:af1cb240a8133f105aa52684a3a3258339d7f2fd0bd4e2812698ff5cf5588c4e
 pillow==13.0.0 \
     --hash=sha256:02464da86f561f410e13b061ec37c3068a9cb557a095494157742d07b3c24a27 \
     --hash=sha256:04a63720f79e22fd54d897c233a68314c50ca0603360f54ce2bd5db8f0f43782 \
